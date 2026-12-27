@@ -39,3 +39,11 @@ dialog::backdrop { background:#000a; }
 progress { width:100%; accent-color:var(--pink); }
 footer.attr { margin-top:28px; font-size:.75rem; color:var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+dialog img.poster { display:block; width:min(75%,300px); margin:0 auto 14px; border-radius:12px; }
+dialog { overscroll-behavior:contain; }
+.x { position:sticky; top:0; float:right; z-index:1; padding:6px 12px; }
+.badge.mine { border-color:var(--cyan); color:var(--cyan); }
+a.btn { display:block; text-align:center; text-decoration:none; color:inherit; border:1px solid var(--pink); border-radius:12px; padding:10px; margin-top:10px; }
+.result img.poster { cursor:pointer; }
+nav { justify-content:center; }
+nav button { max-width:130px; }

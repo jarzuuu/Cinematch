@@ -27,6 +27,8 @@ export async function get(path, params = {}, tries = 4) {
 export const poster = (p, w = 342) => (p ? `https://image.tmdb.org/t/p/w${w}${p}` : '');
 export const details = (id) => get(`/movie/${id}`, { append_to_response: 'credits,keywords,watch/providers' });
 
+export const info = (id) => get(`/movie/${id}`, { append_to_response: 'credits,videos,watch/providers', include_video_language: 'pl,en,null' });
+
 export function toTitle(d, hid) {
   const pl = d['watch/providers']?.results?.PL;
   return {

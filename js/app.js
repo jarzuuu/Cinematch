@@ -170,22 +170,57 @@ function resultCard({ title: t, favored }) {
 function bindResult() {
   const t = state.result.title;
   $('#again').onclick = () => roll();
+  view.querySelector('.result .poster')?.addEventListener('click', () => rateDialog(t));
   $('#later').onclick = guard(async () => {
     await db.saveTitle(t);
     await db.addWatch({ household_id: state.data.hid, media_type: 'movie', tmdb_id: t.tmdb_id, added_by: state.userId });
     await refresh();
     toast('Dodane do listy');
   });
-  $('#seen').onclick = () => rateDialog(t, () => { state.result = null; });
+  $('#seen').onclick = () => rateDialog(t, () => { state.result = null; }, { details: false });
 }
 
 /* ---------- ocena ---------- */
-function rateDialog(title, after) {
+function badges(list, mine) {
+  return list.map((p) => `<span class="badge ${mine.includes(p.provider_id) ? 'mine' : ''}">${p.logo_path ? `<img src="${tmdb.poster(p.logo_path, 92)}" alt="">` : ''}${esc(p.provider_name)}</span>`).join('');
+}
+
+// opis, obsada, zwiastun i dostępność dociągane po otwarciu karty filmu
+async function fillInfo(id) {
+  const box = $('#info', dialog);
+  try {
+    const d = await tmdb.info(id);
+    if (!box.isConnected) return;
+    const names = (list) => list.map((c) => esc(c.name)).join(', ');
+    const directors = (d.credits?.crew || []).filter((c) => c.job === 'Director');
+    const cast = (d.credits?.cast || []).slice(0, 6);
+    const videos = (d.videos?.results || []).filter((v) => v.site === 'YouTube' && ['Trailer', 'Teaser'].includes(v.type))
+      .sort((x, y) => (y.type === 'Trailer') - (x.type === 'Trailer') || (y.iso_639_1 === 'pl') - (x.iso_639_1 === 'pl'));
+    const flat = d['watch/providers']?.results?.PL?.flatrate || [];
+    box.innerHTML = `
+      ${d.overview ? '' : '<p class="muted">Brak opisu po polsku.</p>'}
+      ${directors.length ? `<p><span class="muted">Reżyseria:</span> ${names(directors)}</p>` : ''}
+      ${cast.length ? `<p><span class="muted">Obsada:</span> ${names(cast)}</p>` : ''}
+      <p class="chips" style="margin:10px 0">${flat.length ? badges(flat, state.data.settings.provider_ids) : '<span class="muted">Teraz bez abonamentu w Polsce</span>'}</p>
+      ${flat.length ? '<p class="muted">Dostępność: JustWatch</p>' : ''}
+      ${videos.length ? `<a class="btn" href="https://www.youtube.com/watch?v=${encodeURIComponent(videos[0].key)}" target="_blank" rel="noopener">▶ Zwiastun</a>` : ''}`;
+  } catch (e) {
+    if (box.isConnected) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+  }
+}
+
+function rateDialog(title, after, { details = true } = {}) {
   const id = title.tmdb_id;
   const mine = myRatings().find((r) => r.tmdb_id === id);
   const listed = state.data.watchlist.some((w) => w.tmdb_id === id);
-  dialog.innerHTML = `<h2 style="margin-top:0">${esc(title.title_pl)} <span class="muted">${title.year ?? ''}</span></h2>
-    <p class="muted">Twoja ocena</p>
+  const genres = (title.genre_ids || []).map((g) => pick.GENRES[g]).filter(Boolean).join(', ');
+  dialog.innerHTML = `<button id="x" class="x" aria-label="Zamknij">✕</button>
+    ${details && title.poster_path ? `<img class="poster" src="${tmdb.poster(title.poster_path, 500)}" alt="">` : ''}
+    <h2 style="margin-top:0">${esc(title.title_pl)} <span class="muted">${title.year ?? ''}</span></h2>
+    ${details ? `${title.title_original && title.title_original !== title.title_pl ? `<p class="muted">${esc(title.title_original)}</p>` : ''}
+      <p class="muted">${[genres, title.runtime_min ? `${title.runtime_min} min` : '', title.tmdb_vote ? `TMDB ${title.tmdb_vote}` : ''].filter(Boolean).join(' · ')}</p>
+      <p style="margin:10px 0">${esc(title.overview || '')}</p><div id="info"><p class="muted">Wczytuję szczegóły…</p></div>` : ''}
+    <h2>Twoja ocena</h2>
     <div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<button data-n="${n}" class="${mine?.rating === n ? 'primary' : ''}">${n}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" id="fav" ${mine?.favorite ? 'checked' : ''}> Ulubiony</label>
     <div class="row"><button data-n="0">Bez oceny</button>
@@ -211,7 +246,10 @@ function rateDialog(title, after) {
     await db.addWatch({ household_id: state.data.hid, media_type: 'movie', tmdb_id: id, added_by: state.userId });
   }));
   $('#close', dialog).onclick = () => dialog.close();
+  $('#x', dialog).onclick = () => dialog.close();
   dialog.showModal();
+  dialog.scrollTop = 0;
+  if (details) fillInfo(id);
 }
 
 /* ---------- filmoteka ---------- */
