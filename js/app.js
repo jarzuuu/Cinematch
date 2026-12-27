@@ -1,11 +1,12 @@
 import * as db from './db.js';
+import { icon } from './icons.js';
 import * as tmdb from './tmdb.js';
 import * as pick from './pick.js';
 import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -102,20 +103,25 @@ function renderDraw() {
   const o = state.opts, { data } = state;
   const ready = tmdb.hasToken() && data.settings.provider_ids.length;
   const themes = Object.entries(pick.THEMES).filter(([k]) => !o.series || pick.TV_THEMES[k]);
+  const tile = (attr, value, ic, label, sub, on, cls = '') =>
+    `<button class="tile ${cls}" ${attr}="${value}" aria-pressed="${on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
   view.innerHTML = `
     ${ready ? '' : '<div class="card">Zanim wylosujesz: w <b>Ustawieniach</b> wklej token TMDB i zaznacz abonamenty.</div>'}
-    <h2>Co?</h2><div class="chips">${chip('data-kind', 'movie', 'Film', !o.series)}${chip('data-kind', 'tv', 'Serial', o.series)}</div>
-    <h2>Kto ogląda?</h2><div class="chips">
-      ${chip('data-who', 'me', 'Tylko ja', !o.together)}
-      ${data.members.length > 1 ? chip('data-who', 'all', 'Oboje', o.together) : ''}
-      ${o.together ? chip('data-flag', 'favor', 'Ukłon w czyjąś stronę', o.favor) : ''}</div>
-    <h2>Tryb</h2><div class="chips">
-      ${chip('data-flag', 'evening', 'Wieczór z żoną (bez akcji)', o.evening)}
-      ${o.series ? '' : chip('data-flag', 'short', 'Krótki film', o.short)}
-      ${chip('data-flag', 'fromList', 'Tylko z listy do obejrzenia', o.fromList)}</div>
-    <h2>Temat <span class="muted">(nic = po guście, max 2)</span></h2>
-    <div class="chips">${themes.map(([k, t]) => chip('data-theme', k, t.label, o.themes.includes(k))).join('')}</div>
-    <button class="primary big" id="go" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Losuję…' : 'Potrząśnij lub Losuj'}</button>
+    <div class="duo">
+      <section class="panel"><h2 class="cyan">Format</h2><div class="pair">
+        ${tile('data-kind', 'movie', 'film', 'Film', '', !o.series, 'tall cyan')}${tile('data-kind', 'tv', 'tv', 'Serial', '', o.series, 'tall cyan')}</div></section>
+      <section class="panel"><h2 class="pink">Kto ogląda?</h2><div class="pair">
+        ${tile('data-who', 'me', 'user', 'Tylko ja', '', !o.together, 'tall violet')}
+        ${data.members.length > 1 ? tile('data-who', 'all', 'users', 'Oboje', '', o.together, 'tall violet') : ''}</div></section>
+    </div>
+    <section class="panel"><h2>Tryb</h2><div class="pair">
+      ${tile('data-flag', 'evening', 'moon', 'Spokojny wieczór', 'bez akcji', o.evening, 'pink')}
+      ${o.series ? '' : tile('data-flag', 'short', 'clock', 'Krótki film', 'do 105 min', o.short, 'pink')}
+      ${tile('data-flag', 'fromList', 'bookmark', 'Do obejrzenia', 'tylko z listy', o.fromList, 'pink')}
+      ${o.together ? tile('data-flag', 'favor', 'heart', 'Ukłon', 'w czyjąś stronę', o.favor, 'pink') : ''}</div></section>
+    <section class="panel"><h2>Temat <small>(maks. 2)</small></h2>
+      <div class="chips">${themes.map(([k, t]) => `<button class="chip theme" data-theme="${k}" aria-pressed="${o.themes.includes(k)}">${icon(k)}${t.label}</button>`).join('')}</div></section>
+    <button class="go" id="go" ${state.busy ? 'disabled' : ''}>${icon('dice')}<span>${state.busy ? 'Losuję…' : 'Potrząśnij lub Losuj'}<small>albo potrząśnij telefonem</small></span></button>
     <div id="result">${state.result ? resultCard(state.result) : ''}</div>`;
 
   view.querySelectorAll('[data-kind]').forEach((b) => b.onclick = () => {
@@ -535,7 +541,7 @@ function matchDialog(row) {
 
 /* ---------- start ---------- */
 tabs.onclick = (ev) => {
-  const tab = ev.target.dataset.tab;
+  const tab = ev.target.closest('[data-tab]')?.dataset.tab;
   if (!tab) return;
   if (state.importing) return toast('Poczekaj, aż skończy się import');
   state.tab = tab;

@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0814">
+  <meta name="theme-color" content="#0c0e13">
   <title>CineMatch</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header><h1>Cine<span>Match</span></h1></header>
+  <header><img src="icons/logo.png" alt="" width="52" height="52"><h1>Cine<span>Match</span></h1></header>
   <main id="view"><p class="muted center">Wczytuję…</p></main>
   <nav id="tabs" hidden>
-    <button data-tab="draw">Losuj</button>
-    <button data-tab="news">Nowości</button>
-    <button data-tab="library">Filmy</button>
-    <button data-tab="profile">Profil</button>
-    <button data-tab="settings">Ustawienia</button>
+    <button data-tab="draw"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="12" height="12" rx="3"/><path d="M10 9V6a3 3 0 0 1 3-3h5a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3"/><path d="M7 13h.01M11 17h.01M17 7h.01"/></svg>Losuj</button>
+    <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 9-5.2M18 12v5l2 2H4l2-2M10 22h4"/><path d="M19 2v6M16 5h6"/></svg>Nowości</button>
+    <button data-tab="library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 3v18M16 3v18M3 8h5M3 16h5M16 8h5M16 16h5M8 12h8"/></svg>Filmy</button>
+    <button data-tab="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 19a6 6 0 0 1 11 0"/></svg>Profil</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10.5 3h3l.5 2.5 2 1.2 2.4-.9 1.5 2.6-1.9 1.7v2.3l1.9 1.7-1.5 2.6-2.4-.9-2 1.2-.5 2.5h-3l-.5-2.5-2-1.2-2.4.9-1.5-2.6 1.9-1.7v-2.3L4.1 8.4l1.5-2.6 2.4.9 2-1.2z"/></svg>Ustawienia</button>
   </nav>
   <div id="toast" role="status"></div>
   <dialog id="dialog"></dialog>
