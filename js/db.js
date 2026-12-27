@@ -48,7 +48,6 @@ export const addWatch = async (row) => must(await sb.from('film_watchlist').upse
 export const removeWatch = async (hid, type, tmdbId) =>
   must(await sb.from('film_watchlist').delete().eq('household_id', hid).eq('media_type', type).eq('tmdb_id', tmdbId));
 export const addSkip = async (row) => must(await sb.from('film_skips').upsert(row, { onConflict: 'household_id,media_type,tmdb_id,skipped_on' }));
-export const clearUnmatched = async (userId) => must(await sb.from('film_import_unmatched').delete().eq('user_id', userId));
 export const addUnmatched = async (row) => must(await sb.from('film_import_unmatched').insert(row));
 export const listUnmatched = async (userId) =>
   must(await sb.from('film_import_unmatched').select('*').eq('user_id', userId));

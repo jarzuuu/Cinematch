@@ -439,7 +439,8 @@ const DEFAULT_SERVICES = /^(netflix|max|hbo max|amazon prime video|skyshowtime)$
 function renderSettings() {
   const { data } = state;
   view.innerHTML = `<h2>Abonamenty <span class="muted">(wspólne dla domu)</span></h2><div id="providers" class="muted">${tmdb.hasToken() ? 'Wczytuję…' : 'Najpierw wklej token TMDB poniżej.'}</div>
-    <h2>Oceny z pliku</h2><p class="muted">Plik JSON z Filmweba. Trafia tylko na Twoje konto. Nie zamykaj apki w trakcie.</p>
+    <h2>Oceny z pliku</h2><p class="muted">Plik JSON z Filmweba. Trafia na konto <b>${esc(data.me.display_name)}</b>, więc każdy wgrywa swoje ze swojego logowania. Nie zamykaj apki w trakcie.</p>
+    <select id="filetype" aria-label="Co jest w pliku" ${state.importing ? 'disabled' : ''}><option value="movie">W pliku są filmy</option><option value="tv">W pliku są seriale</option></select>
     <input type="file" id="file" accept=".json,application/json" ${state.importing ? 'disabled' : ''}>
     <div id="progress"></div><div id="unmatched"></div>
     <h2>Token TMDB</h2><input id="token" type="password" placeholder="API Read Access Token" value="${esc(data.settings.tmdb_token)}">
@@ -465,11 +466,12 @@ function renderSettings() {
   $('#file').onchange = guard(async (ev) => {
     if (!tmdb.hasToken()) throw new Error('Najpierw token TMDB');
     const items = parseFile(await ev.target.files[0].text());
+    const type = $('#filetype').value;
     state.importing = true; ev.target.disabled = true;
     let lock;
     try { lock = await navigator.wakeLock?.request('screen'); } catch {}
     try {
-      const res = await importRatings(state, items, (n, all) => {
+      const res = await importRatings(state, items, type, (n, all) => {
         const el = $('#progress');
         if (el) el.innerHTML = `<progress max="${all}" value="${n}"></progress><p class="muted">${n} z ${all}</p>`;
       });
@@ -513,8 +515,9 @@ function matchDialog(row) {
   dialog.innerHTML = `<p>${esc(row.raw.title_pl)} <span class="muted">${esc(row.raw.year)}</span></p>
     <input id="mq" type="search" value="${esc(row.raw.title_pl)}"><div class="row"><button id="search">Szukaj</button><button id="close">Zamknij</button></div><div id="mr"></div>`;
   const search = guard(async () => {
-    const r = await tmdb.get('/search/movie', { query: $('#mq').value });
-    $('#mr').innerHTML = r.results.slice(0, 8).map((m) => item({ title_pl: m.title, year: m.release_date?.slice(0, 4), poster_path: m.poster_path }, '', m.id)).join('') || '<p class="muted">Brak (może to serial? Dodasz go w Filmach)</p>';
+    const type = row.raw.media_type || 'movie';
+    const r = await tmdb.get(`/search/${type}`, { query: $('#mq').value });
+    $('#mr').innerHTML = r.results.slice(0, 8).map((m) => item(tmdb.brief(m, type), '', m.id)).join('') || '<p class="muted">Brak wyników</p>';
     dialog.querySelectorAll('[data-key]').forEach((b) => b.onclick = guard(async () => {
       await saveMatch(state, +b.dataset.key, row.raw);
       await db.dropUnmatched(row.id);

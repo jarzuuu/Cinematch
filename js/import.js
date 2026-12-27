@@ -4,6 +4,9 @@ import * as db from './db.js';
 
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '');
 
+// seriale mają w TMDB inne nazwy pól
+const asMovie = (r) => ({ ...r, title: r.title ?? r.name, original_title: r.original_title ?? r.original_name, release_date: r.release_date ?? r.first_air_date });
+
 export function chooseMatch(results, title, year) {
   const near = results.filter((r) => !year || (r.release_date && Math.abs(Number(r.release_date.slice(0, 4)) - year) <= 1));
   const exact = near.filter((r) => [r.title, r.original_title].some((t) => norm(t) && norm(t) === norm(title)));
@@ -13,12 +16,13 @@ export function chooseMatch(results, title, year) {
     (b.vote_count || 0) - (a.vote_count || 0))[0] || null;
 }
 
-async function find(item) {
+async function find(item, type) {
   const tries = [...new Set([item.title_original, item.title_pl].map((t) => (t || '').trim()).filter(Boolean))];
   for (const query of tries) {
     for (const year of item.year ? [item.year, undefined] : [undefined]) {
-      const r = await tmdb.get('/search/movie', { query, year, include_adult: false });
-      const m = chooseMatch(r.results, query, item.year);
+      const yearParam = type === 'tv' ? { first_air_date_year: year } : { year };
+      const r = await tmdb.get(`/search/${type}`, { query, ...yearParam, include_adult: false });
+      const m = chooseMatch(r.results.map(asMovie), query, item.year);
       if (m) return m;
     }
   }
@@ -37,26 +41,28 @@ export function parseFile(text) {
   return data;
 }
 
-export async function saveMatch(state, tmdbId, item) {
+export async function saveMatch(state, tmdbId, item, type = item.media_type || 'movie') {
   const { data, userId } = state;
-  const old = data.ratings.find((r) => r.user_id === userId && r.media_type === 'movie' && r.tmdb_id === tmdbId);
+  const old = data.ratings.find((r) => r.user_id === userId && r.media_type === type && r.tmdb_id === tmdbId);
   if (old?.source === 'app') return;   // ocena wystawiona w apce ma pierwszeństwo
-  await db.saveTitle(tmdb.toTitle(await tmdb.details(tmdbId), data.hid));
+  await db.saveTitle(tmdb.toTitle(await tmdb.details(tmdbId, type), data.hid, type));
   const rating = Number(item.my_rating);
   await db.saveRating({
-    user_id: userId, household_id: data.hid, media_type: 'movie', tmdb_id: tmdbId,
+    user_id: userId, household_id: data.hid, media_type: type, tmdb_id: tmdbId,
     rating: rating >= 1 && rating <= 10 ? Math.round(rating) : null,
     favorite: item.favorite === true, rated_at: day(item.rated_at), watched_at: day(item.view_date), source: 'filmweb',
   });
 }
 
-export async function importRatings(state, items, onProgress) {
+export async function importRatings(state, items, type, onProgress) {
   const { data, userId } = state;
-  const key = `cinematch.import.${userId}`;
+  const key = `cinematch.import.${userId}${type === 'tv' ? '.tv' : ''}`;
   let done = new Set();
   try { done = new Set(JSON.parse(localStorage.getItem(key)) || []); } catch {}
-  if (!data.ratings.some((r) => r.user_id === userId && r.source === 'filmweb')) done = new Set();
-  await db.clearUnmatched(userId);
+  if (!data.ratings.some((r) => r.user_id === userId && r.media_type === type && r.source === 'filmweb')) done = new Set();
+  // czyścimy tylko niedopasowane tego samego rodzaju
+  for (const row of await db.listUnmatched(userId))
+    if ((row.raw.media_type || 'movie') === type) await db.dropUnmatched(row.id);
   let n = 0, ok = 0, missed = 0, failed = 0, next = 0;
   const worker = async () => {
     while (next < items.length) {
@@ -64,9 +70,9 @@ export async function importRatings(state, items, onProgress) {
       const id = String(item.filmweb_id ?? `${item.title_pl}|${item.year}`);
       try {
         if (!done.has(id)) {
-          const m = await find(item);
-          if (m) { await saveMatch(state, m.id, item); done.add(id); ok++; }
-          else { await db.addUnmatched({ user_id: userId, household_id: data.hid, raw: item }); missed++; }
+          const m = await find(item, type);
+          if (m) { await saveMatch(state, m.id, item, type); done.add(id); ok++; }
+          else { await db.addUnmatched({ user_id: userId, household_id: data.hid, raw: { ...item, media_type: type } }); missed++; }
         } else ok++;
       } catch (e) {
         failed++;
