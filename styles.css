@@ -47,3 +47,8 @@ a.btn { display:block; text-align:center; text-decoration:none; color:inherit; b
 .result img.poster { cursor:pointer; }
 nav { justify-content:center; }
 nav button { max-width:130px; }
+select { appearance:auto; }
+.row.nowrap { flex-wrap:nowrap; }
+.row.nowrap select { min-width:0; }
+.item > span.muted:last-child { max-width:30%; text-align:right; font-size:.75rem; }
+nav button { padding-left:4px; padding-right:4px; }

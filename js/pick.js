@@ -13,6 +13,15 @@ export const THEMES = {
 };
 const HORROR = 27, ACTION = 28;
 
+// numery TMDB są osobne dla filmów i seriali, więc klucz ma oba
+export const key = (x) => `${x.media_type || 'movie'}:${x.tmdb_id}`;
+
+// gatunki seriali sprowadzone do filmowych, żeby gust działał na obu
+const TV_TO_MOVIE = { 10759: [28, 12], 10765: [878, 14], 10768: [10752] };
+export const normGenres = (ids = []) => [...new Set(ids.flatMap((id) => TV_TO_MOVIE[id] || [id]))];
+// i w drugą stronę, do wyszukiwania seriali (brak wpisu = TMDB nie ma takiego gatunku dla seriali)
+export const TV_THEMES = { thriller: [9648], crime: [80], scifi: [10765], epic: [10759, 10765], drama: [18], comedy: [35] };
+
 // świeża ocena waży 1, po 6 latach połowę, nigdy mniej niż 0.25
 export function recency(date, now = Date.now()) {
   if (!date) return 0.5;
@@ -25,14 +34,14 @@ const features = (t) => [
   ...(t.cast_ids || []).map((id) => `a${id}`), ...(t.keyword_ids || []).map((id) => `k${id}`),
 ];
 
-export function buildTaste(ratings, titlesById, profile = {}, people = [], now = Date.now()) {
-  const rated = ratings.filter((r) => r.rating && titlesById.has(r.tmdb_id));
+export function buildTaste(ratings, titlesByKey, profile = {}, people = [], now = Date.now()) {
+  const rated = ratings.filter((r) => r.rating && titlesByKey.has(key(r)));
   const mean = rated.length ? rated.reduce((s, r) => s + r.rating, 0) / rated.length : 7;
   const acc = new Map();
   for (const r of rated) {
     const w = recency(r.rated_at, now);
     const dev = r.rating - mean + (r.favorite ? 1 : 0);
-    for (const f of features(titlesById.get(r.tmdb_id))) {
+    for (const f of features(titlesByKey.get(key(r)))) {
       const a = acc.get(f) || [0, 0];
       a[0] += dev * w; a[1] += w;
       acc.set(f, a);

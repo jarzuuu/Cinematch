@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as pick from './pick.js';
-import { draw } from './draw.js';
+import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
@@ -9,7 +9,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const state = { userId: null, data: null, tab: 'draw', result: null, busy: false, importing: false, providers: null,
-  opts: { together: false, favor: false, evening: false, short: false, fromList: false, themes: [] } };
+  news: null, opts: { series: false, together: false, favor: false, evening: false, short: false, fromList: false, themes: [] } };
 
 let toastTimer;
 function toast(msg) {
@@ -31,11 +31,13 @@ const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { fail
 
 async function refresh() {
   state.data = await db.loadHousehold(state.userId);
+  if (!state.data) state.news = null;
   if (state.data) tmdb.setToken(state.data.settings.tmdb_token);
   render();
 }
 const myRatings = () => state.data.ratings.filter((r) => r.user_id === state.userId);
-const titleById = (id) => state.data.titles.find((t) => t.tmdb_id === id && t.media_type === 'movie');
+const sameAs = (a) => (b) => pick.key(a) === pick.key(b);
+const titleOf = (ref) => state.data.titles.find(sameAs(ref));
 const myProfile = () => state.data.profiles.find((p) => p.user_id === state.userId) || {};
 
 function render() {
@@ -46,7 +48,7 @@ function render() {
     if (b.dataset.tab === state.tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
-  ({ draw: renderDraw, library: renderLibrary, profile: renderProfile, settings: renderSettings })[state.tab]();
+  ({ draw: renderDraw, news: renderNews, library: renderLibrary, profile: renderProfile, settings: renderSettings })[state.tab]();
 }
 
 /* ---------- logowanie i dom ---------- */
@@ -98,21 +100,28 @@ const chip = (attr, value, label, on) => `<button class="chip" ${attr}="${value}
 function renderDraw() {
   const o = state.opts, { data } = state;
   const ready = tmdb.hasToken() && data.settings.provider_ids.length;
+  const themes = Object.entries(pick.THEMES).filter(([k]) => !o.series || pick.TV_THEMES[k]);
   view.innerHTML = `
     ${ready ? '' : '<div class="card">Zanim wylosujesz: w <b>Ustawieniach</b> wklej token TMDB i zaznacz abonamenty.</div>'}
+    <h2>Co?</h2><div class="chips">${chip('data-kind', 'movie', 'Film', !o.series)}${chip('data-kind', 'tv', 'Serial', o.series)}</div>
     <h2>Kto ogląda?</h2><div class="chips">
       ${chip('data-who', 'me', 'Tylko ja', !o.together)}
       ${data.members.length > 1 ? chip('data-who', 'all', 'Oboje', o.together) : ''}
       ${o.together ? chip('data-flag', 'favor', 'Ukłon w czyjąś stronę', o.favor) : ''}</div>
     <h2>Tryb</h2><div class="chips">
       ${chip('data-flag', 'evening', 'Wieczór z żoną (bez akcji)', o.evening)}
-      ${chip('data-flag', 'short', 'Krótki film', o.short)}
+      ${o.series ? '' : chip('data-flag', 'short', 'Krótki film', o.short)}
       ${chip('data-flag', 'fromList', 'Tylko z listy do obejrzenia', o.fromList)}</div>
     <h2>Temat <span class="muted">(nic = po guście, max 2)</span></h2>
-    <div class="chips">${Object.entries(pick.THEMES).map(([k, t]) => chip('data-theme', k, t.label, o.themes.includes(k))).join('')}</div>
+    <div class="chips">${themes.map(([k, t]) => chip('data-theme', k, t.label, o.themes.includes(k))).join('')}</div>
     <button class="primary big" id="go" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Losuję…' : 'Potrząśnij lub Losuj'}</button>
     <div id="result">${state.result ? resultCard(state.result) : ''}</div>`;
 
+  view.querySelectorAll('[data-kind]').forEach((b) => b.onclick = () => {
+    o.series = b.dataset.kind === 'tv';
+    if (o.series) o.themes = o.themes.filter((k) => pick.TV_THEMES[k]);
+    renderDraw();
+  });
   view.querySelectorAll('[data-who]').forEach((b) => b.onclick = () => { o.together = b.dataset.who === 'all'; renderDraw(); });
   view.querySelectorAll('[data-flag]').forEach((b) => b.onclick = () => { o[b.dataset.flag] = !o[b.dataset.flag]; renderDraw(); });
   view.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => {
@@ -130,7 +139,7 @@ const roll = guard(async () => {
   state.busy = true;
   navigator.vibrate?.(60);
   try {
-    if (state.result) await skip(state.result.title.tmdb_id);
+    if (state.result) await skip(state.result.title);
     state.result = null;
     renderDraw();
     state.result = await draw(state, state.opts);
@@ -143,20 +152,20 @@ const roll = guard(async () => {
   $('#result .card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
-async function skip(id) {
-  const row = { household_id: state.data.hid, media_type: 'movie', tmdb_id: id, skipped_on: pick.today() };
+async function skip(t) {
+  const row = { household_id: state.data.hid, media_type: t.media_type, tmdb_id: t.tmdb_id, skipped_on: pick.today() };
   await db.addSkip(row);
   state.data.skips.push(row);
 }
 
 function resultCard({ title: t, favored }) {
-  const mine = myRatings().find((r) => r.tmdb_id === t.tmdb_id)?.rating;
-  const listed = state.data.watchlist.some((w) => w.tmdb_id === t.tmdb_id);
+  const mine = myRatings().find(sameAs(t))?.rating;
+  const listed = state.data.watchlist.some(sameAs(t));
   return `<article class="card result">
     ${t.poster_path ? `<img class="poster" src="${tmdb.poster(t.poster_path)}" alt="Plakat: ${esc(t.title_pl)}">` : ''}
     <h2 style="margin-top:0">${esc(t.title_pl)}</h2>
     <p class="muted">${t.title_original !== t.title_pl ? esc(t.title_original) + ' · ' : ''}${t.year ?? ''}</p>
-    <p>${mine ? `Twoja ocena: <b>${mine}/10</b> · ` : ''}TMDB ${t.tmdb_vote ?? '–'}${t.runtime_min ? ` · ${t.runtime_min} min` : ''}</p>
+    <p>${mine ? `Twoja ocena: <b>${mine}/10</b> · ` : ''}TMDB ${t.tmdb_vote ?? '–'}${t.runtime_min ? ` · ${t.media_type === 'tv' ? 'odcinek ' : ''}${t.runtime_min} min` : ''}</p>
     <p class="muted">${(t.genre_ids || []).map((g) => esc(pick.GENRES[g])).filter(Boolean).join(', ')}</p>
     <p class="chips" style="margin:8px 0">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) =>
       `<span class="badge">${p.logo_path ? `<img src="${tmdb.poster(p.logo_path, 92)}" alt="">` : ''}${esc(p.provider_name)}</span>`).join('')}</p>
@@ -173,7 +182,7 @@ function bindResult() {
   view.querySelector('.result .poster')?.addEventListener('click', () => rateDialog(t));
   $('#later').onclick = guard(async () => {
     await db.saveTitle(t);
-    await db.addWatch({ household_id: state.data.hid, media_type: 'movie', tmdb_id: t.tmdb_id, added_by: state.userId });
+    await db.addWatch({ household_id: state.data.hid, media_type: t.media_type, tmdb_id: t.tmdb_id, added_by: state.userId });
     await refresh();
     toast('Dodane do listy');
   });
@@ -186,20 +195,21 @@ function badges(list, mine) {
 }
 
 // opis, obsada, zwiastun i dostępność dociągane po otwarciu karty filmu
-async function fillInfo(id) {
+async function fillInfo(id, type) {
   const box = $('#info', dialog);
   try {
-    const d = await tmdb.info(id);
+    const d = await tmdb.info(id, type);
     if (!box.isConnected) return;
     const names = (list) => list.map((c) => esc(c.name)).join(', ');
-    const directors = (d.credits?.crew || []).filter((c) => c.job === 'Director');
+    const directors = type === 'tv' ? d.created_by || [] : (d.credits?.crew || []).filter((c) => c.job === 'Director');
     const cast = (d.credits?.cast || []).slice(0, 6);
     const videos = (d.videos?.results || []).filter((v) => v.site === 'YouTube' && ['Trailer', 'Teaser'].includes(v.type))
       .sort((x, y) => (y.type === 'Trailer') - (x.type === 'Trailer') || (y.iso_639_1 === 'pl') - (x.iso_639_1 === 'pl'));
     const flat = d['watch/providers']?.results?.PL?.flatrate || [];
     box.innerHTML = `
       ${d.overview ? '' : '<p class="muted">Brak opisu po polsku.</p>'}
-      ${directors.length ? `<p><span class="muted">Reżyseria:</span> ${names(directors)}</p>` : ''}
+      ${directors.length ? `<p><span class="muted">${type === 'tv' ? 'Twórcy' : 'Reżyseria'}:</span> ${names(directors)}</p>` : ''}
+      ${type === 'tv' && d.number_of_seasons ? `<p><span class="muted">Sezony:</span> ${d.number_of_seasons} · odcinki: ${d.number_of_episodes}</p>` : ''}
       ${cast.length ? `<p><span class="muted">Obsada:</span> ${names(cast)}</p>` : ''}
       <p class="chips" style="margin:10px 0">${flat.length ? badges(flat, state.data.settings.provider_ids) : '<span class="muted">Teraz bez abonamentu w Polsce</span>'}</p>
       ${flat.length ? '<p class="muted">Dostępność: JustWatch</p>' : ''}
@@ -210,9 +220,9 @@ async function fillInfo(id) {
 }
 
 function rateDialog(title, after, { details = true } = {}) {
-  const id = title.tmdb_id;
-  const mine = myRatings().find((r) => r.tmdb_id === id);
-  const listed = state.data.watchlist.some((w) => w.tmdb_id === id);
+  const { tmdb_id: id, media_type: type } = title;
+  const mine = myRatings().find(sameAs(title));
+  const listed = state.data.watchlist.some(sameAs(title));
   const genres = (title.genre_ids || []).map((g) => pick.GENRES[g]).filter(Boolean).join(', ');
   dialog.innerHTML = `<button id="x" class="x" aria-label="Zamknij">✕</button>
     ${details && title.poster_path ? `<img class="poster" src="${tmdb.poster(title.poster_path, 500)}" alt="">` : ''}
@@ -234,59 +244,141 @@ function rateDialog(title, after, { details = true } = {}) {
   });
   dialog.querySelectorAll('[data-n]').forEach((b) => b.onclick = () => done(async () => {
     await db.saveTitle(title);
-    await db.saveRating({ user_id: state.userId, household_id: state.data.hid, media_type: 'movie', tmdb_id: id,
+    await db.saveRating({ user_id: state.userId, household_id: state.data.hid, media_type: type, tmdb_id: id,
       rating: Number(b.dataset.n) || null, favorite: $('#fav').checked,
       rated_at: pick.today(), watched_at: mine?.watched_at || pick.today(), source: 'app' });
-    if (listed) await db.removeWatch(state.data.hid, id);
+    if (listed) await db.removeWatch(state.data.hid, type, id);
   }));
-  $('#unrate', dialog)?.addEventListener('click', () => done(() => db.deleteRating(state.userId, id)));
+  $('#unrate', dialog)?.addEventListener('click', () => done(() => db.deleteRating(state.userId, type, id)));
   $('#want', dialog)?.addEventListener('click', () => done(async () => {
-    if (listed) return db.removeWatch(state.data.hid, id);
+    if (listed) return db.removeWatch(state.data.hid, type, id);
     await db.saveTitle(title);
-    await db.addWatch({ household_id: state.data.hid, media_type: 'movie', tmdb_id: id, added_by: state.userId });
+    await db.addWatch({ household_id: state.data.hid, media_type: type, tmdb_id: id, added_by: state.userId });
   }));
   $('#close', dialog).onclick = () => dialog.close();
   $('#x', dialog).onclick = () => dialog.close();
   dialog.showModal();
   dialog.scrollTop = 0;
-  if (details) fillInfo(id);
+  if (details) fillInfo(id, type);
 }
 
 /* ---------- filmoteka ---------- */
-const item = (t, extra, key) => `<button class="item" data-key="${key}">
+const item = (t, extra, k) => `<button class="item" data-key="${k}">
   ${t.poster_path ? `<img loading="lazy" src="${tmdb.poster(t.poster_path, 92)}" alt="">` : '<span class="noimg"></span>'}
-  <div>${esc(t.title_pl)}<br><span class="muted">${t.year ?? ''}</span></div>${extra}</button>`;
+  <div>${esc(t.title_pl)}<br><span class="muted">${[t.year, t.media_type === 'tv' ? 'serial' : ''].filter(Boolean).join(' · ')}</span></div>${extra}</button>`;
 
-let libMode = 'rated';
+// lista pozycji, które po dotknięciu otwierają kartę
+function bindItems(el, refs) {
+  el.querySelectorAll('[data-key]').forEach((b) => b.onclick = guard(async () => {
+    const ref = refs.get(b.dataset.key);
+    rateDialog(titleOf(ref) || await full(ref.media_type, ref.tmdb_id, state.data.hid));
+  }));
+}
+
+const SORTS = {
+  added: ['Ostatnio oceniane', (a, b) => String(b.r?.rated_at || b.added || '').localeCompare(String(a.r?.rated_at || a.added || ''))],
+  best: ['Ocena: od najwyższej', (a, b) => (b.r?.rating ?? b.t.tmdb_vote ?? 0) - (a.r?.rating ?? a.t.tmdb_vote ?? 0)],
+  worst: ['Ocena: od najniższej', (a, b) => (a.r?.rating ?? a.t.tmdb_vote ?? 11) - (b.r?.rating ?? b.t.tmdb_vote ?? 11)],
+  newest: ['Rok: najnowsze', (a, b) => (b.t.year || 0) - (a.t.year || 0)],
+  oldest: ['Rok: najstarsze', (a, b) => (a.t.year || 9999) - (b.t.year || 9999)],
+  name: ['Tytuł A–Z', (a, b) => a.t.title_pl.localeCompare(b.t.title_pl, 'pl')],
+};
+const lib = { mode: 'rated', sort: 'added', type: '', genre: '' };
+try { lib.sort = SORTS[localStorage.getItem('cinematch.sort')] ? localStorage.getItem('cinematch.sort') : 'added'; } catch {}
+
+const select = (id, label, options, value) => `<select id="${id}" aria-label="${label}">${options.map(([v, n]) =>
+  `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+
 function renderLibrary() {
-  view.innerHTML = `<input id="q" type="search" placeholder="Szukaj filmu, żeby ocenić lub dodać">
-    <div class="chips" style="margin:8px 0">${chip('data-mode', 'rated', `Ocenione (${myRatings().length})`, libMode === 'rated')}
-      ${chip('data-mode', 'list', `Do obejrzenia (${state.data.watchlist.length})`, libMode === 'list')}</div><div id="list"></div>`;
+  view.innerHTML = `<input id="q" type="search" placeholder="Szukaj filmu lub serialu">
+    <div class="chips" style="margin:8px 0">${chip('data-mode', 'rated', `Ocenione (${myRatings().length})`, lib.mode === 'rated')}
+      ${chip('data-mode', 'list', `Do obejrzenia (${state.data.watchlist.length})`, lib.mode === 'list')}</div>
+    <div id="filters">${select('sort', 'Sortowanie', Object.entries(SORTS).map(([v, s]) => [v, s[0]]), lib.sort)}
+      <div class="row nowrap">${select('type', 'Rodzaj', [['', 'Filmy i seriale'], ['movie', 'Filmy'], ['tv', 'Seriale']], lib.type)}
+        ${select('genre', 'Gatunek', [['', 'Każdy gatunek'], ...Object.entries(pick.GENRES).sort((a, b) => a[1].localeCompare(b[1], 'pl'))], lib.genre)}</div></div>
+    <div id="list"></div>`;
   const list = $('#list');
-  const bind = (find) => list.querySelectorAll('[data-key]').forEach((b) => b.onclick = guard(async () => rateDialog(await find(Number(b.dataset.key)))));
-  const local = () => {
-    const rows = libMode === 'rated'
-      ? [...myRatings()].sort((a, b) => String(b.rated_at).localeCompare(String(a.rated_at))).map((r) => [titleById(r.tmdb_id), r])
-      : state.data.watchlist.map((w) => [titleById(w.tmdb_id)]);
-    list.innerHTML = rows.filter(([t]) => t).map(([t, r]) => item(t, r ? `<b class="score">${r.favorite ? '♥ ' : ''}${r.rating ?? '✓'}</b>` : '', t.tmdb_id)).join('')
-      || '<p class="muted center">Pusto. Oceny z pliku wczytasz w Ustawieniach.</p>';
-    bind((id) => titleById(id));
+  const show = (refs, extra) => {
+    const map = new Map(refs.map((t) => [pick.key(t), t]));
+    list.innerHTML = refs.map((t) => item(t, extra(t), pick.key(t))).join('');
+    bindItems(list, map);
   };
-  view.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { libMode = b.dataset.mode; renderLibrary(); });
+  const local = () => {
+    $('#filters').hidden = false;
+    const rows = (lib.mode === 'rated'
+      ? myRatings().map((r) => ({ t: titleOf(r), r }))
+      : state.data.watchlist.map((w) => ({ t: titleOf(w), added: w.added_at })))
+      .filter(({ t }) => t && (!lib.type || t.media_type === lib.type) && (!lib.genre || (t.genre_ids || []).includes(+lib.genre)))
+      .sort(SORTS[lib.sort][1]);
+    const rating = new Map(rows.map((x) => [pick.key(x.t), x.r]));
+    show(rows.map((x) => x.t), (t) => {
+      const r = rating.get(pick.key(t));
+      return r ? `<b class="score">${r.favorite ? '♥ ' : ''}${r.rating ?? '✓'}</b>` : '';
+    });
+    if (!rows.length) list.innerHTML = '<p class="muted center">Nic tu nie ma przy tych filtrach.</p>';
+  };
+  view.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { lib.mode = b.dataset.mode; renderLibrary(); });
+  for (const id of ['sort', 'type', 'genre']) $(`#${id}`).onchange = (ev) => {
+    lib[id] = ev.target.value;
+    if (id === 'sort') try { localStorage.setItem('cinematch.sort', lib.sort); } catch {}
+    local();
+  };
   let timer, seq = 0;
   $('#q').oninput = (ev) => {
     clearTimeout(timer);
     const query = ev.target.value.trim(), mine = ++seq;
     timer = setTimeout(guard(async () => {
       if (query.length < 2) return local();
-      const r = await tmdb.get('/search/movie', { query, include_adult: false });
+      const r = await tmdb.get('/search/multi', { query, include_adult: false });
       if (mine !== seq) return;
-      list.innerHTML = r.results.map((m) => item({ title_pl: m.title, year: m.release_date?.slice(0, 4), poster_path: m.poster_path }, '', m.id)).join('') || '<p class="muted center">Brak wyników</p>';
-      bind(async (id) => tmdb.toTitle(await tmdb.details(id), state.data.hid));
+      $('#filters').hidden = true;
+      show(r.results.filter((m) => m.media_type === 'movie' || m.media_type === 'tv').map((m) => tmdb.brief(m)), (t) => {
+        const own = myRatings().find(sameAs(t));
+        return own ? `<b class="score">${own.rating ?? '✓'}</b>` : '';
+      });
+      if (!list.children.length) list.innerHTML = '<p class="muted center">Brak wyników</p>';
     }), 350);
   };
   local();
 }
+
+/* ---------- nowości ---------- */
+let newsTogether = false;
+function renderNews() {
+  if (!tmdb.hasToken()) { view.innerHTML = '<div class="card">Najpierw wklej token TMDB w <b>Ustawieniach</b>.</div>'; return; }
+  const two = state.data.members.length > 1;
+  view.innerHTML = `${two ? `<div class="chips" style="margin-top:8px">${chip('data-n', 'me', 'Dla mnie', !newsTogether)}${chip('data-n', 'all', 'Dla nas obojga', newsTogether)}</div>` : ''}
+    <div id="news"><p class="muted center" style="margin-top:20px">Szukam premier pod Twój gust…</p></div>`;
+  view.querySelectorAll('[data-n]').forEach((b) => b.onclick = () => { newsTogether = b.dataset.n === 'all'; state.news = null; renderNews(); });
+  loadNews();
+}
+
+const loadNews = guard(async () => {
+  const together = newsTogether;
+  if (!state.news) {
+    const job = news(state, together);
+    state.news = job;
+    job.catch(() => { if (state.news === job) state.news = null; });
+  }
+  const job = state.news;
+  let res;
+  try { res = await job; }
+  catch (e) { const el = $('#news'); if (el) el.innerHTML = '<p class="muted center">Nie udało się pobrać. Wejdź w zakładkę jeszcze raz.</p>'; throw e; }
+  const el = $('#news');
+  if (!el || state.tab !== 'news' || job !== state.news) return;
+  const seen = new Set(state.data.ratings.filter((r) => together || r.user_id === state.userId).map(pick.key));
+  const refs = new Map();
+  const section = (name, titles) => {
+    const rows = titles.filter((t) => !seen.has(pick.key(t)));
+    rows.forEach((t) => refs.set(pick.key(t), t));
+    return `<h2>${name}</h2>` + (rows.map((t) => item(t,
+      `<span class="muted">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) => esc(p.provider_name)).join(', ')}</span>`,
+      pick.key(t))).join('') || '<p class="muted">Nic nowego pod Twoje filtry.</p>');
+  };
+  el.innerHTML = section('Filmy na Waszych abonamentach', res.movies) + section('Nowe seriale', res.shows)
+    + section('Teraz w kinach', res.cinema) + '<p class="muted" style="margin-top:12px">Premiery z ostatnich miesięcy. Dostępność: JustWatch.</p>';
+  bindItems(el, refs);
+});
 
 /* ---------- profil ---------- */
 function renderProfile() {
@@ -403,6 +495,7 @@ const loadProviders = guard(async () => {
   el.onchange = guard(async () => {
     const ids = [...el.querySelectorAll('input:checked')].map((i) => +i.value);
     await db.saveSettings(state.data.hid, { provider_ids: ids });
+    state.news = null;
     state.data.settings.provider_ids = ids;
   });
 });
@@ -421,7 +514,7 @@ function matchDialog(row) {
     <input id="mq" type="search" value="${esc(row.raw.title_pl)}"><div class="row"><button id="search">Szukaj</button><button id="close">Zamknij</button></div><div id="mr"></div>`;
   const search = guard(async () => {
     const r = await tmdb.get('/search/movie', { query: $('#mq').value });
-    $('#mr').innerHTML = r.results.slice(0, 8).map((m) => item({ title_pl: m.title, year: m.release_date?.slice(0, 4), poster_path: m.poster_path }, '', m.id)).join('') || '<p class="muted">Brak (może to serial?)</p>';
+    $('#mr').innerHTML = r.results.slice(0, 8).map((m) => item({ title_pl: m.title, year: m.release_date?.slice(0, 4), poster_path: m.poster_path }, '', m.id)).join('') || '<p class="muted">Brak (może to serial? Dodasz go w Filmach)</p>';
     dialog.querySelectorAll('[data-key]').forEach((b) => b.onclick = guard(async () => {
       await saveMatch(state, +b.dataset.key, row.raw);
       await db.dropUnmatched(row.id);
@@ -453,7 +546,7 @@ if (!db.configured) {
   db.sb.auth.onAuthStateChange((_e, session) => {
     const id = session?.user.id || null;
     if (id === state.userId && (state.data || !id)) { if (!id) render(); return; }
-    state.userId = id; state.data = null; state.result = null; state.providers = null;
+    state.userId = id; state.data = null; state.result = null; state.providers = null; state.news = null;
     // bez setTimeout zapytania wewnątrz tego callbacku potrafią się zawiesić
     setTimeout(guard(async () => (id ? refresh() : render())), 0);
   });

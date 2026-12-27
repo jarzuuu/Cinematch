@@ -39,7 +39,7 @@ export function parseFile(text) {
 
 export async function saveMatch(state, tmdbId, item) {
   const { data, userId } = state;
-  const old = data.ratings.find((r) => r.user_id === userId && r.tmdb_id === tmdbId);
+  const old = data.ratings.find((r) => r.user_id === userId && r.media_type === 'movie' && r.tmdb_id === tmdbId);
   if (old?.source === 'app') return;   // ocena wystawiona w apce ma pierwszeństwo
   await db.saveTitle(tmdb.toTitle(await tmdb.details(tmdbId), data.hid));
   const rating = Number(item.my_rating);

@@ -1,89 +1,142 @@
-// Zbiera kandydatów z TMDB i bazy, sprawdza dostępność i losuje
+// Zbiera kandydatów z TMDB i bazy, sprawdza dostępność i losuje; także lista nowości
 import * as tmdb from './tmdb.js';
 import * as pick from './pick.js';
 
-const cache = new Map();   // szczegóły filmów na czas sesji
-async function full(id, hid) {
-  if (!cache.has(id)) cache.set(id, tmdb.toTitle(await tmdb.details(id), hid));
-  return cache.get(id);
+const cache = new Map();   // szczegóły na czas sesji
+export async function full(type, id, hid) {
+  const k = `${type}:${id}`;
+  if (!cache.has(k)) cache.set(k, tmdb.toTitle(await tmdb.details(id, type), hid, type));
+  return cache.get(k);
 }
 const rand = (n) => 1 + Math.floor(Math.random() * n);
 const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+
+async function fullAll(refs, hid) {
+  const out = [];
+  for (let i = 0; i < refs.length; i += 6)
+    out.push(...await Promise.all(refs.slice(i, i + 6).map((r) => full(r.media_type, r.tmdb_id, hid).catch(() => null))));
+  return out.filter(Boolean);
+}
+
+function context(state, together) {
+  const { data, userId } = state;
+  const byKey = new Map(data.titles.map((t) => [pick.key(t), t]));
+  const users = together ? data.members.map((m) => m.user_id) : [userId];
+  const tastes = users.map((u) => pick.buildTaste(
+    data.ratings.filter((r) => r.user_id === u), byKey,
+    data.profiles.find((p) => p.user_id === u), data.people.filter((p) => p.user_id === u)));
+  const seen = new Set(data.ratings.filter((r) => users.includes(r.user_id)).map(pick.key));
+  return { users, tastes, seen };
+}
+
+// ocena dopasowania na samych gatunkach, zanim pobierzemy szczegóły
+const rough = (r, tastes, favor = -1) => {
+  const t = { genre_ids: pick.normGenres(r.genre_ids), tmdb_vote: r.vote_average };
+  return pick.combine(tastes.map((x) => pick.score(t, x)), favor);
+};
+
+const TV_NOISE = [10762, 10763, 10764, 10766, 10767];   // dla dzieci, newsy, reality, telenowele, talk-show
 
 export async function draw(state, opts) {
   const { data, userId } = state;
   const providers = data.settings.provider_ids;
   if (!providers.length) throw new Error('Zaznacz abonamenty w Ustawieniach');
+  const type = opts.series ? 'tv' : 'movie';
+  const themes = (opts.themes || []).filter((k) => type === 'movie' || pick.TV_THEMES[k]);
+  opts = { ...opts, themes, short: type === 'movie' && opts.short };
 
-  const byId = new Map(data.titles.filter((t) => t.media_type === 'movie').map((t) => [t.tmdb_id, t]));
-  const users = opts.together ? data.members.map((m) => m.user_id) : [userId];
-  const tastes = users.map((u) => pick.buildTaste(
-    data.ratings.filter((r) => r.user_id === u), byId,
-    data.profiles.find((p) => p.user_id === u), data.people.filter((p) => p.user_id === u)));
+  const { users, tastes, seen } = context(state, opts.together);
   const favor = opts.together && opts.favor ? Math.floor(Math.random() * users.length) : -1;
-
   const rewatch = data.profiles.find((p) => p.user_id === userId)?.allow_rewatch;
-  const seen = new Set(data.ratings.filter((r) => users.includes(r.user_id)).map((r) => r.tmdb_id));
-  const skipped = new Set(data.skips.filter((s) => s.skipped_on === pick.today()).map((s) => s.tmdb_id));
-  const free = (id) => !skipped.has(id) && (rewatch || !seen.has(id));
+  const skipped = new Set(data.skips.filter((s) => s.skipped_on === pick.today()).map(pick.key));
+  const free = (r) => r.media_type === type && !skipped.has(pick.key(r)) && (rewatch || !seen.has(pick.key(r)));
+  const listed = () => shuffle(data.watchlist.filter(free));
 
-  let ids;
+  let refs;
   if (opts.fromList) {
-    ids = shuffle(data.watchlist.map((w) => w.tmdb_id).filter(free)).slice(0, 40);
+    refs = listed().slice(0, 40);
   } else {
     const base = {
       watch_region: 'PL', with_watch_providers: providers.join('|'), with_watch_monetization_types: 'flatrate',
-      include_adult: false, 'vote_count.gte': 200, 'vote_average.gte': 6.2,
-      'with_runtime.lte': opts.short ? 105 : undefined, 'with_runtime.gte': 60,
+      include_adult: false, 'vote_count.gte': type === 'tv' ? 100 : 200, 'vote_average.gte': 6.2,
     };
-    const without = [];
-    const themeIds = (opts.themes || []).flatMap((k) => pick.THEMES[k].ids);
-    if (!themeIds.includes(27)) without.push(27);
-    if (opts.evening) without.push(28);
-    base.without_genres = without.join(',');
-    const themed = (opts.themes || []).map((k) => pick.THEMES[k].ids.join('|'));
-    if (themed.length) base.with_genres = themed.join(',');
+    const themeIds = themes.flatMap((k) => (type === 'tv' ? pick.TV_THEMES[k] : pick.THEMES[k].ids));
+    const without = type === 'tv' ? [...TV_NOISE, 16] : themeIds.includes(27) ? [] : [27];
+    if (opts.evening) without.push(type === 'tv' ? 10759 : 28);
+    if (type === 'movie') Object.assign(base, { 'with_runtime.gte': 60, 'with_runtime.lte': opts.short ? 105 : undefined });
+    base.without_genres = without.filter((g) => !themeIds.includes(g)).join(',');
+    if (themes.length) base.with_genres = themes.map((k) => (type === 'tv' ? pick.TV_THEMES[k] : pick.THEMES[k].ids).join('|')).join(',');
 
     const queries = [
       { ...base, sort_by: 'vote_average.desc', page: rand(3) },
       { ...base, sort_by: 'popularity.desc', page: rand(4) },
       { ...base, sort_by: 'vote_count.desc', page: rand(5) },
     ];
-    // po ulubionych aktorach i najlepiej ocenianych reżyserach
-    const favActors = shuffle(data.people.filter((p) => users.includes(p.user_id) && p.role === 'actor')).slice(0, 5);
-    if (favActors.length) queries.push({ ...base, with_cast: favActors.map((p) => p.person_id).join('|') });
-    const directors = tastes.flatMap((t) => [...t.weights].filter(([f, w]) => f[0] === 'd' && w > 0.4)
-      .sort((a, b) => b[1] - a[1]).slice(0, 12).map(([f]) => f.slice(1)));
-    if (directors.length) queries.push({ ...base, with_crew: shuffle(directors).slice(0, 6).join('|'), 'vote_count.gte': 50 });
-
-    let results = (await Promise.all(queries.map((q) => tmdb.get('/discover/movie', q)))).flatMap((r) => r.results);
-    if (!results.length)   // wąski temat: losowa strona mogła być pusta
-      results = (await tmdb.get('/discover/movie', { ...base, sort_by: 'popularity.desc', 'vote_count.gte': 50 })).results;
-
-    const rough = new Map();
-    for (const r of results) if (free(r.id)) {
-      const t = { genre_ids: r.genre_ids, tmdb_vote: r.vote_average };
-      rough.set(r.id, pick.combine(tastes.map((x) => pick.score(t, x)), favor) + Math.random());
+    if (type === 'movie') {   // po ulubionych aktorach i reżyserach (TMDB nie umie tego dla seriali)
+      const favActors = shuffle(data.people.filter((p) => users.includes(p.user_id) && p.role === 'actor')).slice(0, 5);
+      if (favActors.length) queries.push({ ...base, with_cast: favActors.map((p) => p.person_id).join('|') });
+      const directors = tastes.flatMap((t) => [...t.weights].filter(([f, w]) => f[0] === 'd' && w > 0.4)
+        .sort((a, b) => b[1] - a[1]).slice(0, 12).map(([f]) => f.slice(1)));
+      if (directors.length) queries.push({ ...base, with_crew: shuffle(directors).slice(0, 6).join('|'), 'vote_count.gte': 50 });
     }
-    ids = [...rough].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([id]) => id);
-    // z listy "do obejrzenia" i (opcjonalnie) ulubione do powtórki
-    ids.push(...shuffle(data.watchlist.map((w) => w.tmdb_id).filter(free)).slice(0, 4));
-    if (rewatch) ids.push(...shuffle(data.ratings.filter((r) => r.user_id === userId && r.rating >= 8 && !skipped.has(r.tmdb_id))).slice(0, 4).map((r) => r.tmdb_id));
+    let results = (await Promise.all(queries.map((q) => tmdb.get(`/discover/${type}`, q)))).flatMap((r) => r.results);
+    if (!results.length)   // wąski temat: losowa strona mogła być pusta
+      results = (await tmdb.get(`/discover/${type}`, { ...base, sort_by: 'popularity.desc', 'vote_count.gte': 50 })).results;
+
+    const best = new Map();
+    for (const r of results) {
+      const ref = { media_type: type, tmdb_id: r.id };
+      if (free(ref)) best.set(r.id, [rough(r, tastes, favor) + Math.random(), ref]);
+    }
+    refs = [...best.values()].sort((a, b) => b[0] - a[0]).slice(0, 24).map((x) => x[1]);
+    refs.push(...listed().slice(0, 4));
+    if (rewatch) refs.push(...shuffle(data.ratings.filter((r) => r.user_id === userId && r.rating >= 8 && r.media_type === type && !skipped.has(pick.key(r)))).slice(0, 4));
   }
 
+  const unique = [...new Map(refs.map((r) => [pick.key(r), r])).values()];
   const candidates = [];
-  const unique = [...new Set(ids)];
-  for (let i = 0; i < unique.length; i += 6) {
-    const batch = await Promise.all(unique.slice(i, i + 6).map((id) => full(id, data.hid).catch(() => null)));
-    for (const t of batch) {
-      if (!t || !pick.onSubscription(t, providers).length || !pick.allowed(t, opts, tastes)) continue;
-      let s = pick.combine(tastes.map((x) => pick.score(t, x)), favor);
-      if (opts.evening) s += pick.eveningBonus(t);
-      if (data.watchlist.some((w) => w.tmdb_id === t.tmdb_id)) s += 0.3;
-      candidates.push({ title: t, score: s });
-    }
+  for (const t of await fullAll(unique, data.hid)) {
+    if (!pick.onSubscription(t, providers).length || !pick.allowed(t, opts, tastes)) continue;
+    let s = pick.combine(tastes.map((x) => pick.score(t, x)), favor);
+    if (opts.evening) s += pick.eveningBonus(t);
+    if (data.watchlist.some((w) => pick.key(w) === pick.key(t))) s += 0.3;
+    candidates.push({ title: t, score: s });
   }
   const chosen = pick.weightedPick(candidates);
   if (!chosen) return null;
   return { title: chosen.title, favored: favor < 0 ? null : data.members.find((m) => m.user_id === users[favor])?.display_name };
+}
+
+// Premiery z ostatnich miesięcy, ułożone pod gust
+export async function news(state, together) {
+  const { data } = state;
+  const providers = data.settings.provider_ids;
+  const { tastes, seen } = context(state, together);
+  const ago = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const now = ago(0);
+
+  const rank = async (results, type, need) => {
+    const refs = [...new Map(results.map((r) => [r.id, r])).values()]
+      .filter((r) => !seen.has(`${type}:${r.id}`) && !(r.genre_ids || []).some((g) => TV_NOISE.includes(g)))
+      .sort((a, b) => rough(b, tastes) - rough(a, tastes)).slice(0, 30)
+      .map((r) => ({ media_type: type, tmdb_id: r.id }));
+    return (await fullAll(refs, data.hid))
+      .filter((t) => pick.allowed(t, {}, tastes) && (!need || pick.onSubscription(t, providers).length))
+      .map((t) => ({ title: t, score: pick.combine(tastes.map((x) => pick.score(t, x))) }));
+  };
+  const top = (list) => list.sort((a, b) => b.score - a.score).slice(0, 12).map((x) => x.title);
+
+  const pages = async (path, params) => (await Promise.all([1, 2].map((page) => tmdb.get(path, { ...params, page })))).flatMap((r) => r.results);
+  const sub = { watch_region: 'PL', with_watch_providers: providers.join('|'), with_watch_monetization_types: 'flatrate', include_adult: false, sort_by: 'popularity.desc', 'vote_count.gte': 20 };
+
+  const [movies, shows, cinema] = await Promise.all([
+    providers.length ? pages('/discover/movie', { ...sub, 'primary_release_date.gte': ago(270), 'primary_release_date.lte': now }) : [],
+    providers.length ? pages('/discover/tv', { ...sub, 'first_air_date.gte': ago(270), 'first_air_date.lte': now }) : [],
+    pages('/movie/now_playing', { region: 'PL' }),
+  ]);
+  const [a, b, c] = await Promise.all([
+    rank(movies, 'movie', true), rank(shows, 'tv', true),
+    rank(cinema.filter((m) => m.release_date >= ago(120)), 'movie', false),
+  ]);
+  return { movies: top(a), shows: top(b), cinema: top(c) };
 }
