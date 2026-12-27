@@ -1,11 +1,11 @@
 // Przy każdej nowej wersji podbij numer.
 const PREFIX = 'cinematch-';
-const VERSION = PREFIX + 'v0.2.1';
+const VERSION = PREFIX + 'v0.2.2';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.json', 'js/app.js', 'js/config.js', 'js/db.js', 'js/tmdb.js',
   'js/pick.js', 'js/draw.js', 'js/import.js', 'js/shake.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 // Kasujemy tylko własne stare cache — Chef na tej samej domenie ma swoje
 self.addEventListener('activate', (e) => {
@@ -15,7 +15,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then((res) => {
+  // no-cache: GitHub Pages każe przeglądarce trzymać pliki 10 minut, a my chcemy zawsze pytać o nowsze
+  e.respondWith(fetch(e.request.url, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.open(VERSION).then((c) => c.match(e.request, { ignoreSearch: true }))));

@@ -5,6 +5,7 @@ import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
+const VERSION = '0.2.2';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -445,6 +446,7 @@ function renderSettings() {
     <div id="progress"></div><div id="unmatched"></div>
     <h2>Token TMDB</h2><input id="token" type="password" placeholder="API Read Access Token" value="${esc(data.settings.tmdb_token)}">
     <button id="saveToken">Zapisz token</button>
+    <p class="muted">Wersja apki: ${VERSION}</p>
     <h2>Dom: ${esc(data.home?.name)}</h2><p>${data.members.map((m) => esc(m.display_name)).join(', ')}</p>
     ${data.home?.invite_code ? `<p class="muted">Kod zaproszenia: <b>${esc(data.home.invite_code)}</b></p>` : ''}
     <p style="margin-top:12px"><button id="logout">Wyloguj</button> <span class="muted">(także z Chef na tym telefonie)</span></p>
@@ -541,7 +543,12 @@ tabs.onclick = (ev) => {
   scrollTo(0, 0);
 };
 onShake(() => roll());
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  // po aktualizacji przeładuj raz, żeby nie mieszać starego kodu z nowym
+  if (navigator.serviceWorker.controller)
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!state.importing) location.reload(); }, { once: true });
+  navigator.serviceWorker.register('sw.js');
+}
 
 if (!db.configured) {
   view.innerHTML = '<div class="card">Brakuje adresu i klucza Supabase w pliku <b>js/config.js</b>.</div>';
