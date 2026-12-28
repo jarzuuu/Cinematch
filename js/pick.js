@@ -116,3 +116,15 @@ export function weightedPick(items, rnd = Math.random) {
 }
 
 export const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date());
+
+// Najbliższe tytuły z Twoich ocen: wspólny reżyser, obsada, motywy (np. ta sama saga)
+export function similar(title, rated) {
+  const shared = (a = [], b = []) => a.filter((x) => b.includes(x)).length;
+  return rated
+    .filter((x) => key(x.title) !== key(title))
+    .map((x) => ({ ...x, overlap: 3 * shared(title.director_ids, x.title.director_ids) + 1.5 * shared(title.cast_ids, x.title.cast_ids) +
+      Math.min(3, 0.5 * shared(title.keyword_ids, x.title.keyword_ids)) }))
+    .filter((x) => x.overlap >= 3)
+    .sort((a, b) => b.overlap - a.overlap || b.rating - a.rating)
+    .slice(0, 5);
+}

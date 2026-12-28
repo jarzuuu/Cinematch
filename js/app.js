@@ -6,7 +6,7 @@ import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog'), pop = $('#pop');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -313,9 +313,9 @@ function rateDialog(title, after, { details = true } = {}) {
 }
 
 /* ---------- filmoteka ---------- */
-const item = (t, extra, k) => `<button class="item" data-key="${k}">
+const item = (t, extra, k, why = '') => `<button class="item" data-key="${k}">
   ${t.poster_path ? `<img loading="lazy" src="${tmdb.poster(t.poster_path, 92)}" alt="">` : '<span class="noimg"></span>'}
-  <div>${esc(t.title_pl)}<br><span class="muted">${[t.year, t.media_type === 'tv' ? 'serial' : ''].filter(Boolean).join(' · ')}</span></div>${extra}</button>`;
+  <div>${esc(t.title_pl)}<br><span class="muted">${[t.year, t.media_type === 'tv' ? 'serial' : ''].filter(Boolean).join(' · ')}</span>${why ? `<span class="why">${esc(why)}</span>` : ''}</div>${extra}</button>`;
 
 // lista pozycji, które po dotknięciu otwierają kartę
 function bindItems(el, refs) {
@@ -418,15 +418,21 @@ const loadNews = guard(async () => {
   if (!el || state.tab !== 'news' || job !== state.news) return;
   const seen = new Set(state.data.ratings.filter((r) => together || r.user_id === state.userId).map(pick.key));
   const refs = new Map();
-  const section = (name, titles) => {
-    const rows = titles.filter((t) => !seen.has(pick.key(t)));
-    rows.forEach((t) => refs.set(pick.key(t), t));
-    return `<h2>${name}</h2>` + (rows.map((t) => item(t,
-      `<span class="muted">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) => esc(p.provider_name)).join(', ')}</span>`,
-      pick.key(t))).join('') || '<p class="muted">Nic nowego pod Twoje filtry.</p>');
-  };
-  el.innerHTML = section('Filmy na Waszych abonamentach', res.movies) + section('Nowe seriale', res.shows)
-    + section('Teraz w kinach', res.cinema) + '<p class="muted" style="margin-top:12px">Premiery z ostatnich miesięcy. Dostępność: JustWatch.</p>';
+  const fresh = (list) => list.filter((x) => !seen.has(pick.key(x.title)));
+  const rows = (list) => list.map(({ title: t, because }) => {
+    refs.set(pick.key(t), t);
+    return item(t, `<span class="muted">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) => esc(p.provider_name)).join(', ')}</span>`,
+      pick.key(t), because ? `Podobne do: ${because}` : '');
+  }).join('') || '<p class="muted">Nic nowego pod Twoje filtry.</p>';
+  // w kinach: najpierw to, co łączy się z Twoimi ocenami, reszta zwinięta
+  const cinema = fresh(res.cinema);
+  const yours = cinema.filter((x) => x.because).slice(0, 10);
+  const rest = cinema.filter((x) => !yours.includes(x));
+  el.innerHTML = `<h2>W kinach dla Ciebie</h2>${rows(yours)}
+    ${rest.length ? `<details><summary>Pozostałe w kinach (${rest.length})</summary>${rows(rest)}</details>` : ''}
+    <h2>Filmy na Waszych abonamentach</h2>${rows(fresh(res.movies))}
+    <h2>Nowe seriale</h2>${rows(fresh(res.shows))}
+    <p class="muted" style="margin-top:12px">Premiery z ostatnich miesięcy. Dostępność: JustWatch.</p>`;
   bindItems(el, refs);
 });
 

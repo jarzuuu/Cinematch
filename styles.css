@@ -117,3 +117,5 @@ body { padding-bottom:calc(66px + env(safe-area-inset-bottom)); }
 #pop .actions > button { width:100%; margin-top:8px; }
 .loading { text-align:center; margin-top:40dvh; color:var(--muted); }
 #pop .result { box-shadow:none; border:0; }
+.why { display:block; font-size:.76rem; color:var(--cyan); line-height:1.3; margin-top:2px; }
+details { margin-top:8px; } summary { padding:10px 0; color:var(--muted); cursor:pointer; }

@@ -120,6 +120,11 @@ export async function news(state, together) {
   const now = ago(0);
   const world = Boolean(data.profiles.find((p) => p.user_id === state.userId)?.occasions?.world);
 
+  const byKey = new Map(data.titles.map((t) => [pick.key(t), t]));
+  const mine = data.ratings.filter((r) => r.user_id === state.userId && r.rating && byKey.has(pick.key(r)))
+    .map((r) => ({ title: byKey.get(pick.key(r)), rating: r.rating }));
+  const mean = mine.reduce((s, x) => s + x.rating, 0) / (mine.length || 1);
+
   const rank = async (results, type, need, limit = 30) => {
     const refs = [...new Map(results.map((r) => [r.id, r])).values()]
       .filter((r) => !seen.has(`${type}:${r.id}`) && !(r.genre_ids || []).some((g) => TV_NOISE.includes(g)))
@@ -128,9 +133,18 @@ export async function news(state, together) {
       .map((r) => ({ media_type: type, tmdb_id: r.id }));
     return (await fullAll(refs, data.hid))
       .filter((t) => pick.allowed(t, {}, tastes) && (!need || pick.onSubscription(t, providers).length))
-      .map((t) => ({ title: t, score: pick.combine(tastes.map((x) => pick.score(t, x))) }));
+      .map((t) => {
+        const near = pick.similar(t, mine);
+        const avg = near.reduce((s, x) => s + x.rating, 0) / (near.length || 1);
+        // podobieństwo do lubianych podbija, do nielubianych obniża
+        const bonus = near.length ? (avg - mean) * 0.5 + Math.min(near.length, 3) * 0.4 : 0;
+        return {
+          title: t, score: pick.combine(tastes.map((x) => pick.score(t, x))) + bonus,
+          because: near.filter((x) => x.rating >= 7).slice(0, 2).map((x) => `${x.title.title_pl} (${x.rating})`).join(', '),
+        };
+      });
   };
-  const top = (list, n = 12) => list.sort((a, b) => b.score - a.score).slice(0, n).map((x) => x.title);
+  const top = (list, n = 12) => list.sort((a, b) => b.score - a.score).slice(0, n);
 
   const pages = async (path, params) => (await Promise.all([1, 2, 3].map((page) => tmdb.get(path, { ...params, page })))).flatMap((r) => r.results);
   const sub = { watch_region: 'PL', with_watch_providers: providers.join('|'), with_watch_monetization_types: 'flatrate', include_adult: false, sort_by: 'popularity.desc', 'vote_count.gte': 20 };
