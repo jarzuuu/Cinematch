@@ -6,12 +6,16 @@ export const GENRES = {
 };
 export const THEMES = {
   thriller: { label: 'Thriller', ids: [53, 9648] }, crime: { label: 'Kryminał', ids: [80] },
-  scifi: { label: 'Sci-Fi', ids: [878] }, epic: { label: 'Wielka przygoda', ids: [12, 14] },
+  scifi: { label: 'Sci-Fi', ids: [878] }, epic: { label: 'Przygoda', ids: [12, 14] },
   drama: { label: 'Dramat', ids: [18] }, comedy: { label: 'Komedia', ids: [35] },
   music: { label: 'Z muzyką', ids: [10402] }, history: { label: 'Historyczne', ids: [36, 10752] },
   horror: { label: 'Horror', ids: [27] },
 };
 const HORROR = 27, ACTION = 28;
+
+// domyślnie bez kina azjatyckiego i egzotycznego; włącza się w Profilu
+export const HOME_LANGS = ['en', 'pl', 'fr', 'es', 'it', 'de', 'da', 'sv', 'no', 'nl', 'cs'];
+export const homeLang = (r, world) => world || !r.original_language || HOME_LANGS.includes(r.original_language);
 
 // numery TMDB są osobne dla filmów i seriali, więc klucz ma oba
 export const key = (x) => `${x.media_type || 'movie'}:${x.tmdb_id}`;
@@ -64,8 +68,11 @@ export function score(title, taste) {
       .map((f) => taste.weights.get(f)).sort((a, b) => Math.abs(b) - Math.abs(a)).slice(0, top);
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
   };
-  let s = (title.tmdb_vote || 6) - 6.5;
-  s += 1.5 * avg('g', 3) + 1.5 * avg('d', 1) + 0.8 * avg('a', 3) + 1.0 * avg('k', 6);
+  // gust ma ważyć więcej niż średnia z TMDB
+  let s = 0.5 * ((title.tmdb_vote || 6) - 6.5);
+  s += 2.2 * avg('g', 3) + 2.5 * avg('d', 1) + 1.5 * avg('a', 3) + 2.0 * avg('k', 6);
+  // znani z Waszych ocen aktorzy i reżyserzy
+  s += 0.15 * Math.min(3, features(title).filter((f) => (f[0] === 'a' || f[0] === 'd') && taste.weights.has(f)).length);
   s += (title.genre_ids || []).filter((g) => taste.liked.has(g)).length * 0.3;
   if (features(title).some((f) => taste.fav.has(f))) s += 0.8;
   return s;

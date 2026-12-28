@@ -51,6 +51,7 @@ export async function draw(state, opts) {
   const skipped = new Set(data.skips.filter((s) => s.skipped_on === pick.today()).map(pick.key));
   const free = (r) => r.media_type === type && !skipped.has(pick.key(r)) && (rewatch || !seen.has(pick.key(r)));
   const listed = () => shuffle(data.watchlist.filter(free));
+  const world = Boolean(data.profiles.find((p) => p.user_id === userId)?.occasions?.world);
 
   let refs;
   if (opts.fromList) {
@@ -72,6 +73,8 @@ export async function draw(state, opts) {
       { ...base, sort_by: 'popularity.desc', page: rand(4) },
       { ...base, sort_by: 'vote_count.desc', page: rand(5) },
     ];
+    if (!world) queries.push({ ...base, with_original_language: 'en', sort_by: 'popularity.desc', page: rand(6) },
+      { ...base, with_original_language: 'en', sort_by: 'vote_count.desc', page: rand(8) });
     if (type === 'movie') {   // po ulubionych aktorach i reżyserach (TMDB nie umie tego dla seriali)
       const favActors = shuffle(data.people.filter((p) => users.includes(p.user_id) && p.role === 'actor')).slice(0, 5);
       if (favActors.length) queries.push({ ...base, with_cast: favActors.map((p) => p.person_id).join('|') });
@@ -85,6 +88,7 @@ export async function draw(state, opts) {
 
     const best = new Map();
     for (const r of results) {
+      if (!pick.homeLang(r, world)) continue;
       const ref = { media_type: type, tmdb_id: r.id };
       if (free(ref)) best.set(r.id, [rough(r, tastes, favor) + Math.random(), ref]);
     }
@@ -114,19 +118,21 @@ export async function news(state, together) {
   const { tastes, seen } = context(state, together);
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
   const now = ago(0);
+  const world = Boolean(data.profiles.find((p) => p.user_id === state.userId)?.occasions?.world);
 
-  const rank = async (results, type, need) => {
+  const rank = async (results, type, need, limit = 30) => {
     const refs = [...new Map(results.map((r) => [r.id, r])).values()]
       .filter((r) => !seen.has(`${type}:${r.id}`) && !(r.genre_ids || []).some((g) => TV_NOISE.includes(g)))
-      .sort((a, b) => rough(b, tastes) - rough(a, tastes)).slice(0, 30)
+      .filter((r) => !need || pick.homeLang(r, world))
+      .sort((a, b) => rough(b, tastes) - rough(a, tastes)).slice(0, limit)
       .map((r) => ({ media_type: type, tmdb_id: r.id }));
     return (await fullAll(refs, data.hid))
       .filter((t) => pick.allowed(t, {}, tastes) && (!need || pick.onSubscription(t, providers).length))
       .map((t) => ({ title: t, score: pick.combine(tastes.map((x) => pick.score(t, x))) }));
   };
-  const top = (list) => list.sort((a, b) => b.score - a.score).slice(0, 12).map((x) => x.title);
+  const top = (list, n = 12) => list.sort((a, b) => b.score - a.score).slice(0, n).map((x) => x.title);
 
-  const pages = async (path, params) => (await Promise.all([1, 2].map((page) => tmdb.get(path, { ...params, page })))).flatMap((r) => r.results);
+  const pages = async (path, params) => (await Promise.all([1, 2, 3].map((page) => tmdb.get(path, { ...params, page })))).flatMap((r) => r.results);
   const sub = { watch_region: 'PL', with_watch_providers: providers.join('|'), with_watch_monetization_types: 'flatrate', include_adult: false, sort_by: 'popularity.desc', 'vote_count.gte': 20 };
 
   const [movies, shows, cinema] = await Promise.all([
@@ -136,7 +142,7 @@ export async function news(state, together) {
   ]);
   const [a, b, c] = await Promise.all([
     rank(movies, 'movie', true), rank(shows, 'tv', true),
-    rank(cinema.filter((m) => m.release_date >= ago(120)), 'movie', false),
+    rank(cinema.filter((m) => m.release_date >= ago(120)), 'movie', false, 60),
   ]);
-  return { movies: top(a), shows: top(b), cinema: top(c) };
+  return { movies: top(a), shows: top(b), cinema: top(c, 60) };
 }

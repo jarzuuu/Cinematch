@@ -84,3 +84,36 @@ nav button svg { display:block; margin:0 auto 3px; }
 nav button[aria-current="page"] svg { filter:drop-shadow(0 0 6px var(--pink)); }
 body { padding-bottom:96px; }
 #toast { bottom:104px; }
+
+/* losowanie ma się mieścić na jednym ekranie */
+header { padding-top:calc(6px + env(safe-area-inset-top)); padding-bottom:6px; }
+header img { width:40px; height:40px; border-radius:11px; }
+h1 { font-size:1.9rem; }
+main { padding-top:6px; padding-bottom:0; }
+body { padding-bottom:calc(66px + env(safe-area-inset-bottom)); }
+.draw .panel { margin-top:6px; padding:8px; }
+.draw .panel h2 { margin-bottom:5px; font-size:.72rem; }
+.draw .duo { gap:6px; }
+.draw .pair { gap:6px; }
+.draw .tile { padding:6px 8px; font-size:.84rem; gap:8px; border-radius:11px; }
+.draw .tile small { font-size:.7rem; }
+.draw .tile svg { width:20px; height:20px; }
+.draw .tile.tall { gap:2px; padding:5px 2px; font-size:.76rem; }
+.draw .panel .chips { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
+.draw .chip.theme { justify-content:center; gap:4px; padding:5px 2px; font-size:.8rem; white-space:nowrap; min-width:0; }
+.draw .chip.theme svg { width:15px; height:15px; }
+.gobar { position:sticky; bottom:calc(64px + env(safe-area-inset-bottom)); padding:8px 0 4px; z-index:1; }
+.draw .go { margin:0; padding:12px; font-size:1.05rem; }
+.draw .go svg { width:26px; height:26px; }
+@media (max-width:380px) { .draw .chip.theme svg { display:none; } .draw .tile { font-size:.78rem; } }
+@media (min-height:760px) { .draw .tile { padding:10px; } .draw .tile.tall { padding:10px 2px; } .draw .chip.theme { padding:9px 2px; } .draw .panel { margin-top:10px; } .draw .go { padding:18px; } }
+#pop { width:min(100vw,520px); max-width:100vw; height:96dvh; max-height:96dvh; margin:auto auto 0; padding:0 14px; border-radius:22px 22px 0 0; border-bottom:0; }
+#pop h2 { margin:10px 0 2px; font-size:1.3rem; }
+#pop h3 { margin:12px 0 4px; font-size:.95rem; color:var(--cyan); }
+#pop ul { padding-left:18px; }
+#pop img.poster { display:block; margin:8px auto 0; max-height:46dvh; max-width:100%; border-radius:14px; }
+#pop .x { position:sticky; top:8px; margin-top:8px; }
+#pop .actions { position:sticky; bottom:0; background:var(--card); padding:10px 0 calc(12px + env(safe-area-inset-bottom)); }
+#pop .actions > button { width:100%; margin-top:8px; }
+.loading { text-align:center; margin-top:40dvh; color:var(--muted); }
+#pop .result { box-shadow:none; border:0; }

@@ -1,6 +1,6 @@
 // Przy każdej nowej wersji podbij numer.
 const PREFIX = 'cinematch-';
-const VERSION = PREFIX + 'v0.3.0';
+const VERSION = PREFIX + 'v0.4.0';
 const SHELL = ['./', 'index.html', 'manifest.json', 'js/app.js', 'js/config.js', 'js/db.js', 'js/tmdb.js',
   'js/pick.js', 'js/draw.js', 'js/import.js', 'js/shake.js', 'js/icons.js', 'styles.css', 'fonts/bebas.woff2', 'icons/logo.png', 'icons/icon-192.png'];
 

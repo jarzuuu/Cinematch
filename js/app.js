@@ -6,9 +6,9 @@ import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const $ = (s, el = document) => el.querySelector(s);
-const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog');
+const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog'), pop = $('#pop');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const state = { userId: null, data: null, tab: 'draw', result: null, busy: false, importing: false, providers: null,
   news: null, opts: { series: false, together: false, favor: false, evening: false, short: false, fromList: false, themes: [] } };
@@ -105,7 +105,7 @@ function renderDraw() {
   const themes = Object.entries(pick.THEMES).filter(([k]) => !o.series || pick.TV_THEMES[k]);
   const tile = (attr, value, ic, label, sub, on, cls = '') =>
     `<button class="tile ${cls}" ${attr}="${value}" aria-pressed="${on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
-  view.innerHTML = `
+  view.innerHTML = `<div class="draw">
     ${ready ? '' : '<div class="card">Zanim wylosujesz: w <b>Ustawieniach</b> wklej token TMDB i zaznacz abonamenty.</div>'}
     <div class="duo">
       <section class="panel"><h2 class="cyan">Format</h2><div class="pair">
@@ -121,8 +121,7 @@ function renderDraw() {
       ${o.together ? tile('data-flag', 'favor', 'heart', 'Ukłon', 'w czyjąś stronę', o.favor, 'pink') : ''}</div></section>
     <section class="panel"><h2>Temat <small>(maks. 2)</small></h2>
       <div class="chips">${themes.map(([k, t]) => `<button class="chip theme" data-theme="${k}" aria-pressed="${o.themes.includes(k)}">${icon(k)}${t.label}</button>`).join('')}</div></section>
-    <button class="go" id="go" ${state.busy ? 'disabled' : ''}>${icon('dice')}<span>${state.busy ? 'Losuję…' : 'Potrząśnij lub Losuj'}<small>albo potrząśnij telefonem</small></span></button>
-    <div id="result">${state.result ? resultCard(state.result) : ''}</div>`;
+    <div class="gobar"><button class="go" id="go" ${state.busy ? 'disabled' : ''}>${icon('dice')}<span>${state.busy ? 'Losuję…' : 'Potrząśnij lub Losuj'}</span></button></div></div>`;
 
   view.querySelectorAll('[data-kind]').forEach((b) => b.onclick = () => {
     o.series = b.dataset.kind === 'tv';
@@ -137,7 +136,6 @@ function renderDraw() {
     renderDraw();
   });
   $('#go').onclick = () => { askMotionPermission(); roll(); };
-  if (state.result) bindResult();
 }
 
 const roll = guard(async () => {
@@ -148,15 +146,18 @@ const roll = guard(async () => {
   try {
     if (state.result) await skip(state.result.title);
     state.result = null;
+    if (pop.open) pop.innerHTML = '<p class="loading">Losuję…</p>';
     renderDraw();
     state.result = await draw(state, state.opts);
-    if (!state.result) toast('Nic nie pasuje — poluzuj filtry');
-    else navigator.vibrate?.([40, 60, 120]);
+    if (!state.result) { pop.close(); toast('Nic nie pasuje — poluzuj filtry'); }
+    else { navigator.vibrate?.([40, 60, 120]); showResult(); }
+  } catch (e) {
+    pop.close();
+    throw e;
   } finally {
     state.busy = false;
     if (state.tab === 'draw') renderDraw();
   }
-  $('#result .card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
 async function skip(t) {
@@ -165,35 +166,77 @@ async function skip(t) {
   state.data.skips.push(row);
 }
 
-function resultCard({ title: t, favored }) {
+// Skąd ta propozycja: co w obsadzie i gatunkach wynika z Waszych ocen
+function reasons(t, credits) {
+  const users = state.opts.together ? state.data.members : state.data.members.filter((m) => m.user_id === state.userId);
+  const people = [
+    ...(credits?.crew || []).filter((c) => c.job === 'Director').map((c) => ({ ...c, key: 'director_ids', role: 'reżyser' })),
+    ...(credits?.cast || []).slice(0, 8).map((c) => ({ ...c, key: 'cast_ids', role: 'gra' })),
+  ];
+  const lines = [];
+  for (const user of users) {
+    const rated = state.data.ratings.filter((r) => r.user_id === user.user_id && r.rating)
+      .map((r) => ({ r, title: titleOf(r) })).filter((x) => x.title);
+    const found = people.map((p) => {
+      const mine = rated.filter((x) => (x.title[p.key] || []).includes(p.id));
+      return { p, n: mine.length, avg: mine.reduce((s, x) => s + x.r.rating, 0) / (mine.length || 1) };
+    }).filter((x) => x.n >= 2 && x.avg >= 7).sort((a, b) => b.avg * Math.min(b.n, 5) - a.avg * Math.min(a.n, 5)).slice(0, 2);
+    const who = users.length > 1 ? `${esc(user.display_name)}: ` : '';
+    for (const x of found) lines.push(`${who}${x.p.role} <b>${esc(x.p.name)}</b>, średnia ${x.avg.toFixed(1).replace('.', ',')} z ${x.n} ocen`);
+    const genres = (t.genre_ids || []).map((g) => {
+      const mine = rated.filter((x) => (x.title.genre_ids || []).includes(g));
+      return { g, n: mine.length, avg: mine.reduce((s, x) => s + x.r.rating, 0) / (mine.length || 1) };
+    }).filter((x) => x.n >= 5).sort((a, b) => b.avg - a.avg)[0];
+    if (genres) lines.push(`${who}${esc(pick.GENRES[genres.g])}: średnia ${genres.avg.toFixed(1).replace('.', ',')} z ${genres.n} ocen`);
+  }
+  return lines;
+}
+
+function showResult() {
+  const { title: t, favored } = state.result;
   const mine = myRatings().find(sameAs(t))?.rating;
   const listed = state.data.watchlist.some(sameAs(t));
-  return `<article class="card result">
-    ${t.poster_path ? `<img class="poster" src="${tmdb.poster(t.poster_path)}" alt="Plakat: ${esc(t.title_pl)}">` : ''}
-    <h2 style="margin-top:0">${esc(t.title_pl)}</h2>
+  pop.innerHTML = `<div class="result">
+    <button class="x" id="popx" aria-label="Zamknij">✕</button>
+    ${t.poster_path ? `<img class="poster" src="${tmdb.poster(t.poster_path, 500)}" alt="Plakat: ${esc(t.title_pl)}">` : ''}
+    <h2>${esc(t.title_pl)}</h2>
     <p class="muted">${t.title_original !== t.title_pl ? esc(t.title_original) + ' · ' : ''}${t.year ?? ''}</p>
     <p>${mine ? `Twoja ocena: <b>${mine}/10</b> · ` : ''}TMDB ${t.tmdb_vote ?? '–'}${t.runtime_min ? ` · ${t.media_type === 'tv' ? 'odcinek ' : ''}${t.runtime_min} min` : ''}</p>
     <p class="muted">${(t.genre_ids || []).map((g) => esc(pick.GENRES[g])).filter(Boolean).join(', ')}</p>
-    <p class="chips" style="margin:8px 0">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) =>
-      `<span class="badge">${p.logo_path ? `<img src="${tmdb.poster(p.logo_path, 92)}" alt="">` : ''}${esc(p.provider_name)}</span>`).join('')}</p>
+    <p class="chips" style="margin:8px 0">${badges(pick.onSubscription(t, state.data.settings.provider_ids), [])}</p>
     ${favored ? `<p class="muted">Tym razem ukłon dla: ${esc(favored)}</p>` : ''}
     <p>${esc(t.overview || '')}</p>
+    <div id="why"></div><div id="more"></div>
     <p class="muted" style="margin:8px 0">Dostępność: JustWatch</p>
-    <div class="row"><button id="seen">Obejrzane</button><button id="later" ${listed ? 'disabled' : ''}>${listed ? 'Na liście' : 'Do obejrzenia'}</button></div>
-    <div class="row" style="margin-top:8px"><button class="primary" id="again">Wylosuj ponownie</button></div></article>`;
-}
-
-function bindResult() {
-  const t = state.result.title;
+    <div class="actions"><div class="row"><button id="seen">Obejrzane</button><button id="later" ${listed ? 'disabled' : ''}>${listed ? 'Na liście' : 'Do obejrzenia'}</button></div>
+      <button class="primary" id="again">Wylosuj ponownie</button></div></div>`;
+  $('#popx').onclick = () => pop.close();
   $('#again').onclick = () => roll();
-  view.querySelector('.result .poster')?.addEventListener('click', () => rateDialog(t));
   $('#later').onclick = guard(async () => {
     await db.saveTitle(t);
     await db.addWatch({ household_id: state.data.hid, media_type: t.media_type, tmdb_id: t.tmdb_id, added_by: state.userId });
     await refresh();
-    toast('Dodane do listy');
+    $('#later').textContent = 'Na liście';
+    $('#later').disabled = true;
   });
-  $('#seen').onclick = () => rateDialog(t, () => { state.result = null; }, { details: false });
+  $('#seen').onclick = () => rateDialog(t, () => { state.result = null; pop.close(); }, { details: false });
+  if (!pop.open) pop.showModal();
+  pop.scrollTop = 0;
+  fillWhy(t);
+}
+
+async function fillWhy(t) {
+  try {
+    const d = await tmdb.info(t.tmdb_id, t.media_type);
+    if (state.result?.title !== t || !$('#why')) return;
+    const lines = reasons(t, d.credits);
+    $('#why').innerHTML = `<h3>Dlaczego to?</h3>${lines.length ? `<ul>${lines.map((l) => `<li>${l}</li>`).join('')}</ul>`
+      : '<p class="muted">Mało wspólnego z Waszymi ocenami, głównie ocena TMDB.</p>'}`;
+    const video = (d.videos?.results || []).find((v) => v.site === 'YouTube' && v.type === 'Trailer');
+    const cast = (d.credits?.cast || []).slice(0, 5).map((c) => esc(c.name)).join(', ');
+    $('#more').innerHTML = `${cast ? `<p><span class="muted">Obsada:</span> ${cast}</p>` : ''}
+      ${video ? `<a class="btn" href="https://www.youtube.com/watch?v=${encodeURIComponent(video.key)}" target="_blank" rel="noopener">▶ Zwiastun</a>` : ''}`;
+  } catch (e) { console.error(e); }
 }
 
 /* ---------- ocena ---------- */
@@ -403,13 +446,15 @@ function renderProfile() {
     <textarea id="holidays" rows="2" placeholder="A na święta">${esc(p.occasions?.holidays)}</textarea>
     <p class="muted">Te opisy zacznie czytać AI w kolejnym etapie. Losowanie korzysta już z ocen, gatunków i ulubionych osób.</p>
     <label class="check"><input type="checkbox" id="rewatch" ${p.allow_rewatch ? 'checked' : ''}> Proponuj też powtórki</label>
+    <label class="check"><input type="checkbox" id="world" ${p.occasions?.world ? 'checked' : ''}> Proponuj też kino azjatyckie i z reszty świata</label>
     <button class="primary big" id="save">Zapisz profil</button>`;
 
   const save = async () => {
     await db.saveProfile({ user_id: state.userId, household_id: state.data.hid, about: $('#about').value,
       liked_genres: [...liked], banned_genres: [...banned],
-      occasions: { weekend: $('#weekend').value, holidays: $('#holidays').value },
+      occasions: { weekend: $('#weekend').value, holidays: $('#holidays').value, world: $('#world').checked },
       allow_rewatch: $('#rewatch').checked, updated_at: new Date().toISOString() });
+    state.news = null;
     await refresh();
   };
   $('#save').onclick = guard(async () => { await save(); toast('Zapisane'); });
@@ -544,6 +589,7 @@ tabs.onclick = (ev) => {
   const tab = ev.target.closest('[data-tab]')?.dataset.tab;
   if (!tab) return;
   if (state.importing) return toast('Poczekaj, aż skończy się import');
+  pop.close();
   state.tab = tab;
   render();
   scrollTo(0, 0);
