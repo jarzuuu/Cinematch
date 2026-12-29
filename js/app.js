@@ -6,7 +6,7 @@ import { draw, news, full } from './draw.js';
 import { parseFile, importRatings, saveMatch } from './import.js';
 import { onShake, askMotionPermission } from './shake.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), dialog = $('#dialog'), pop = $('#pop');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -160,6 +160,42 @@ const roll = guard(async () => {
   }
 });
 
+/* ---------- nie interesuje mnie ---------- */
+function hideDialog(t, after) {
+  const two = state.data.members.length > 1;
+  dialog.innerHTML = `<h2 style="margin-top:0">${esc(t.title_pl)}</h2><p class="muted">Nie będzie więcej losowany ani pokazywany w Nowościach. Cofniesz to w Profilu.</p>
+    <div class="actions-col"><button data-hide="me">${two ? 'Nie interesuje mnie' : 'Ukryj'}</button>
+    ${two ? '<button data-hide="all">Nie interesuje nas obojga</button>' : ''}<button id="close">Anuluj</button></div>`;
+  dialog.querySelectorAll('[data-hide]').forEach((b) => b.onclick = guard(async () => {
+    dialog.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+    try {
+      await hide(t, b.dataset.hide === 'all');
+    } finally {
+      dialog.close();
+    }
+    after?.();
+  }));
+  $('#close', dialog).onclick = () => dialog.close();
+  dialog.showModal();
+}
+
+const saveHidden = async (change) => {
+  const occasions = myProfile().occasions || {};
+  await db.saveProfile({ user_id: state.userId, household_id: state.data.hid,
+    occasions: { ...occasions, hidden: change(occasions.hidden || []) }, updated_at: new Date().toISOString() });
+};
+
+async function hide(t, both) {
+  const ref = { media_type: t.media_type, tmdb_id: t.tmdb_id };
+  await db.saveTitle(t);   // żeby w Profilu był tytuł, nie sam numer
+  if (both) {
+    await db.addSkip({ household_id: state.data.hid, ...ref, skipped_on: pick.FOREVER });
+    await db.removeWatch(state.data.hid, t.media_type, t.tmdb_id);
+  } else await saveHidden((list) => [...new Set([...list, pick.key(t)])]);
+  state.news = null;
+  await refresh();
+}
+
 async function skip(t) {
   const row = { household_id: state.data.hid, media_type: t.media_type, tmdb_id: t.tmdb_id, skipped_on: pick.today() };
   await db.addSkip(row);
@@ -209,9 +245,11 @@ function showResult() {
     <div id="why"></div><div id="more"></div>
     <p class="muted" style="margin:8px 0">Dostępność: JustWatch</p>
     <div class="actions"><div class="row"><button id="seen">Obejrzane</button><button id="later" ${listed ? 'disabled' : ''}>${listed ? 'Na liście' : 'Do obejrzenia'}</button></div>
-      <button class="primary" id="again">Wylosuj ponownie</button></div></div>`;
+      <button class="primary" id="again">Wylosuj ponownie</button>
+      <button class="nope" id="nope">Nie interesuje mnie</button></div></div>`;
   $('#popx').onclick = () => pop.close();
   $('#again').onclick = () => roll();
+  $('#nope').onclick = () => hideDialog(t, () => { state.result = null; roll(); });
   $('#later').onclick = guard(async () => {
     await db.saveTitle(t);
     await db.addWatch({ household_id: state.data.hid, media_type: t.media_type, tmdb_id: t.tmdb_id, added_by: state.userId });
@@ -285,7 +323,8 @@ function rateDialog(title, after, { details = true } = {}) {
     <label class="check"><input type="checkbox" id="fav" ${mine?.favorite ? 'checked' : ''}> Ulubiony</label>
     <div class="row"><button data-n="0">Bez oceny</button>
       ${mine ? '<button id="unrate">Usuń ocenę</button>' : `<button id="want">${listed ? 'Zdejmij z listy' : 'Do obejrzenia'}</button>`}
-      <button id="close">Anuluj</button></div>`;
+      <button id="close">Anuluj</button></div>
+    ${mine ? '' : '<button class="nope" id="hide">Nie interesuje mnie</button>'}`;
   const done = guard(async (fn) => {
     await fn();
     dialog.close();
@@ -307,6 +346,7 @@ function rateDialog(title, after, { details = true } = {}) {
   }));
   $('#close', dialog).onclick = () => dialog.close();
   $('#x', dialog).onclick = () => dialog.close();
+  $('#hide', dialog)?.addEventListener('click', () => { dialog.close(); hideDialog(title, () => { if (state.tab === 'news') render(); }); });
   dialog.showModal();
   dialog.scrollTop = 0;
   if (details) fillInfo(id, type);
@@ -418,7 +458,8 @@ const loadNews = guard(async () => {
   if (!el || state.tab !== 'news' || job !== state.news) return;
   const seen = new Set(state.data.ratings.filter((r) => together || r.user_id === state.userId).map(pick.key));
   const refs = new Map();
-  const fresh = (list) => list.filter((x) => !seen.has(pick.key(x.title)));
+  const hidden = pick.hiddenFor(state.data, together ? state.data.members.map((m) => m.user_id) : [state.userId]);
+  const fresh = (list) => list.filter((x) => !seen.has(pick.key(x.title)) && !hidden.has(pick.key(x.title)));
   const rows = (list) => list.map(({ title: t, because }) => {
     refs.set(pick.key(t), t);
     return item(t, `<span class="muted">${pick.onSubscription(t, state.data.settings.provider_ids).map((p) => esc(p.provider_name)).join(', ')}</span>`,
@@ -437,6 +478,14 @@ const loadNews = guard(async () => {
 });
 
 /* ---------- profil ---------- */
+function hiddenList() {
+  const keys = [...pick.hiddenFor(state.data, [state.userId])];
+  if (!keys.length) return '';
+  const name = (k) => state.data.titles.find((t) => pick.key(t) === k)?.title_pl || k;
+  return `<details><summary>Ukryte tytuły (${keys.length})</summary><p class="muted">Dotknij, żeby przywrócić.</p>
+    <div class="chips">${keys.map((k) => `<button class="chip" data-unhide="${k}">${esc(name(k))} ↺</button>`).join('')}</div></details>`;
+}
+
 function renderProfile() {
   const p = myProfile();
   const liked = new Set(p.liked_genres || []), banned = new Set(p.banned_genres || []);
@@ -453,12 +502,20 @@ function renderProfile() {
     <p class="muted">Te opisy zacznie czytać AI w kolejnym etapie. Losowanie korzysta już z ocen, gatunków i ulubionych osób.</p>
     <label class="check"><input type="checkbox" id="rewatch" ${p.allow_rewatch ? 'checked' : ''}> Proponuj też powtórki</label>
     <label class="check"><input type="checkbox" id="world" ${p.occasions?.world ? 'checked' : ''}> Proponuj też kino azjatyckie i z reszty świata</label>
-    <button class="primary big" id="save">Zapisz profil</button>`;
+    <button class="primary big" id="save">Zapisz profil</button>
+    ${hiddenList()}`;
+  view.querySelectorAll('[data-unhide]').forEach((b) => b.onclick = guard(async () => {
+    const [type, id] = b.dataset.unhide.split(':');
+    await db.removeForever(state.data.hid, type, +id);
+    await saveHidden((list) => list.filter((k) => k !== b.dataset.unhide));
+    state.news = null;
+    await refresh();
+  }));
 
   const save = async () => {
     await db.saveProfile({ user_id: state.userId, household_id: state.data.hid, about: $('#about').value,
       liked_genres: [...liked], banned_genres: [...banned],
-      occasions: { weekend: $('#weekend').value, holidays: $('#holidays').value, world: $('#world').checked },
+      occasions: { ...p.occasions, weekend: $('#weekend').value, holidays: $('#holidays').value, world: $('#world').checked },
       allow_rewatch: $('#rewatch').checked, updated_at: new Date().toISOString() });
     state.news = null;
     await refresh();

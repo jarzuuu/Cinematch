@@ -26,7 +26,7 @@ function context(state, together) {
     data.ratings.filter((r) => r.user_id === u), byKey,
     data.profiles.find((p) => p.user_id === u), data.people.filter((p) => p.user_id === u)));
   const seen = new Set(data.ratings.filter((r) => users.includes(r.user_id)).map(pick.key));
-  return { users, tastes, seen };
+  return { users, tastes, seen, hidden: pick.hiddenFor(data, users) };
 }
 
 // ocena dopasowania na samych gatunkach, zanim pobierzemy szczegóły
@@ -45,11 +45,11 @@ export async function draw(state, opts) {
   const themes = (opts.themes || []).filter((k) => type === 'movie' || pick.TV_THEMES[k]);
   opts = { ...opts, themes, short: type === 'movie' && opts.short };
 
-  const { users, tastes, seen } = context(state, opts.together);
+  const { users, tastes, seen, hidden } = context(state, opts.together);
   const favor = opts.together && opts.favor ? Math.floor(Math.random() * users.length) : -1;
   const rewatch = data.profiles.find((p) => p.user_id === userId)?.allow_rewatch;
   const skipped = new Set(data.skips.filter((s) => s.skipped_on === pick.today()).map(pick.key));
-  const free = (r) => r.media_type === type && !skipped.has(pick.key(r)) && (rewatch || !seen.has(pick.key(r)));
+  const free = (r) => r.media_type === type && !skipped.has(pick.key(r)) && !hidden.has(pick.key(r)) && (rewatch || !seen.has(pick.key(r)));
   const listed = () => shuffle(data.watchlist.filter(free));
   const world = Boolean(data.profiles.find((p) => p.user_id === userId)?.occasions?.world);
 
@@ -94,7 +94,7 @@ export async function draw(state, opts) {
     }
     refs = [...best.values()].sort((a, b) => b[0] - a[0]).slice(0, 24).map((x) => x[1]);
     refs.push(...listed().slice(0, 4));
-    if (rewatch) refs.push(...shuffle(data.ratings.filter((r) => r.user_id === userId && r.rating >= 8 && r.media_type === type && !skipped.has(pick.key(r)))).slice(0, 4));
+    if (rewatch) refs.push(...shuffle(data.ratings.filter((r) => r.user_id === userId && r.rating >= 8 && r.media_type === type && !skipped.has(pick.key(r)) && !hidden.has(pick.key(r)))).slice(0, 4));
   }
 
   const unique = [...new Map(refs.map((r) => [pick.key(r), r])).values()];
@@ -115,7 +115,7 @@ export async function draw(state, opts) {
 export async function news(state, together) {
   const { data } = state;
   const providers = data.settings.provider_ids;
-  const { tastes, seen } = context(state, together);
+  const { tastes, seen, hidden } = context(state, together);
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
   const now = ago(0);
   const world = Boolean(data.profiles.find((p) => p.user_id === state.userId)?.occasions?.world);
@@ -127,7 +127,7 @@ export async function news(state, together) {
 
   const rank = async (results, type, need, limit = 30) => {
     const refs = [...new Map(results.map((r) => [r.id, r])).values()]
-      .filter((r) => !seen.has(`${type}:${r.id}`) && !(r.genre_ids || []).some((g) => TV_NOISE.includes(g)))
+      .filter((r) => !seen.has(`${type}:${r.id}`) && !hidden.has(`${type}:${r.id}`) && !(r.genre_ids || []).some((g) => TV_NOISE.includes(g)))
       .filter((r) => !need || pick.homeLang(r, world))
       .sort((a, b) => rough(b, tastes) - rough(a, tastes)).slice(0, limit)
       .map((r) => ({ media_type: type, tmdb_id: r.id }));

@@ -128,3 +128,12 @@ export function similar(title, rated) {
     .sort((a, b) => b.overlap - a.overlap || b.rating - a.rating)
     .slice(0, 5);
 }
+
+// "Nie interesuje mnie": moje trafiają do profilu, wspólne do film_skips z datą "na zawsze"
+export const FOREVER = '9999-12-31';
+export function hiddenFor(data, userIds) {
+  return new Set([
+    ...data.skips.filter((s) => s.skipped_on === FOREVER).map(key),
+    ...data.profiles.filter((p) => userIds.includes(p.user_id)).flatMap((p) => p.occasions?.hidden || []),
+  ]);
+}
